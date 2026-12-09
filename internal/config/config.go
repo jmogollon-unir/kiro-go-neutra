@@ -1,0 +1,122 @@
+// Package config lee la configuración de la aplicación desde variables de entorno.
+package config
+
+import (
+	"fmt"
+	"strconv"
+	"time"
+)
+
+// Config agrupa los parámetros de ejecución de TicketFlow.
+type Config struct {
+	// Addr es la dirección de escucha del servidor HTTP.
+	Addr string
+	// TokenTTL es la vigencia de un token de acceso.
+	TokenTTL time.Duration
+	// ResetCodeTTL es la vigencia de un código de recuperación de contraseña.
+	ResetCodeTTL time.Duration
+	// HashIterations es el número de iteraciones de PBKDF2 para las contraseñas.
+	HashIterations int
+	// FixturesDir es el directorio con los datos de prueba en JSON.
+	FixturesDir string
+	// LoadFixtures indica si se cargan los datos de prueba al arrancar.
+	LoadFixtures bool
+	// CookieSecure marca la cookie de sesión del panel web como Secure.
+	CookieSecure bool
+	// LogMails escribe en el log los correos enviados (solo para desarrollo).
+	LogMails bool
+}
+
+// Valores por defecto.
+const (
+	DefaultAddr           = ":8080"
+	DefaultTokenTTL       = 24 * time.Hour
+	DefaultResetCodeTTL   = 15 * time.Minute
+	DefaultHashIterations = 600_000
+	DefaultFixturesDir    = "fixtures"
+
+	// MinHashIterations es el mínimo aceptado al leer el entorno.
+	MinHashIterations = 10_000
+)
+
+// Defaults devuelve la configuración por defecto.
+func Defaults() Config {
+	return Config{
+		Addr:           DefaultAddr,
+		TokenTTL:       DefaultTokenTTL,
+		ResetCodeTTL:   DefaultResetCodeTTL,
+		HashIterations: DefaultHashIterations,
+		FixturesDir:    DefaultFixturesDir,
+		LoadFixtures:   true,
+	}
+}
+
+// Load construye la configuración a partir de las variables de entorno
+// TICKETFLOW_*. getenv suele ser os.Getenv; se inyecta para poder probarlo.
+func Load(getenv func(string) string) (Config, error) {
+	cfg := Defaults()
+
+	if v := getenv("TICKETFLOW_ADDR"); v != "" {
+		cfg.Addr = v
+	}
+	if v := getenv("TICKETFLOW_FIXTURES_DIR"); v != "" {
+		cfg.FixturesDir = v
+	}
+
+	var err error
+	if cfg.TokenTTL, err = duration(getenv, "TICKETFLOW_TOKEN_TTL", cfg.TokenTTL); err != nil {
+		return Config{}, err
+	}
+	if cfg.ResetCodeTTL, err = duration(getenv, "TICKETFLOW_RESET_CODE_TTL", cfg.ResetCodeTTL); err != nil {
+		return Config{}, err
+	}
+	if cfg.LoadFixtures, err = boolean(getenv, "TICKETFLOW_LOAD_FIXTURES", cfg.LoadFixtures); err != nil {
+		return Config{}, err
+	}
+	if cfg.CookieSecure, err = boolean(getenv, "TICKETFLOW_COOKIE_SECURE", cfg.CookieSecure); err != nil {
+		return Config{}, err
+	}
+	if cfg.LogMails, err = boolean(getenv, "TICKETFLOW_LOG_MAILS", cfg.LogMails); err != nil {
+		return Config{}, err
+	}
+
+	if v := getenv("TICKETFLOW_PASSWORD_HASH_ITERATIONS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("TICKETFLOW_PASSWORD_HASH_ITERATIONS: %q no es un entero", v)
+		}
+		if n < MinHashIterations {
+			return Config{}, fmt.Errorf("TICKETFLOW_PASSWORD_HASH_ITERATIONS: el mínimo es %d", MinHashIterations)
+		}
+		cfg.HashIterations = n
+	}
+
+	return cfg, nil
+}
+
+func duration(getenv func(string) string, key string, def time.Duration) (time.Duration, error) {
+	v := getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %q no es una duración válida (ejemplo: 30m)", key, v)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s: la duración debe ser positiva", key)
+	}
+	return d, nil
+}
+
+func boolean(getenv func(string) string, key string, def bool) (bool, error) {
+	v := getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s: %q no es un booleano válido", key, v)
+	}
+	return b, nil
+}

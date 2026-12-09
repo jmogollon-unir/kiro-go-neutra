@@ -1,0 +1,26 @@
+[
+  {
+    "email": "admin@ticketflow.test",
+    "name": "Ana Administradora Global",
+    "password": "Admin-Global-2024",
+    "role": "global_admin"
+  },
+  {
+    "email": "orgadmin@ticketflow.test",
+    "name": "Oscar Administrador de Organización",
+    "password": "Org-Admin-2024",
+    "role": "org_admin"
+  },
+  {
+    "email": "agente@ticketflow.test",
+    "name": "Alicia Agente de Soporte",
+    "password": "Agente-Soporte-2024",
+    "role": "agent"
+  },
+  {
+    "email": "cliente@ticketflow.test",
+    "name": "Carlos Cliente",
+    "password": "Cliente-Demo-2024",
+    "role": "customer"
+  }
+]

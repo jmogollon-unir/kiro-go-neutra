@@ -1,0 +1,81 @@
+// Package templates contiene las plantillas HTML del panel web y el renderizador.
+package templates
+
+import (
+	"bytes"
+	"embed"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net/http"
+
+	"ticketflow/internal/models"
+)
+
+//go:embed *.html
+var pageFiles embed.FS
+
+//go:embed static
+var staticFiles embed.FS
+
+// pages son las plantillas de página; cada una se combina con layout.html.
+var pages = []string{"login", "register", "forgot_password", "reset_password", "home"}
+
+// Page son los datos comunes de todas las plantillas.
+type Page struct {
+	Title string
+	// User es el usuario autenticado, si lo hay.
+	User *models.User
+	// Notice es un mensaje informativo.
+	Notice string
+	// Error es un error general del formulario.
+	Error string
+	// FieldErrors son los errores por campo.
+	FieldErrors map[string]string
+	// Form son los valores que el usuario escribió (nunca contraseñas ni códigos).
+	Form map[string]string
+}
+
+// Renderer compila las plantillas una vez y las ejecuta por nombre.
+type Renderer struct {
+	pages map[string]*template.Template
+}
+
+// New compila todas las plantillas del panel.
+func New() (*Renderer, error) {
+	r := &Renderer{pages: make(map[string]*template.Template, len(pages))}
+	for _, name := range pages {
+		t, err := template.ParseFS(pageFiles, "layout.html", name+".html")
+		if err != nil {
+			return nil, fmt.Errorf("compilar plantilla %s: %w", name, err)
+		}
+		r.pages[name] = t
+	}
+	return r, nil
+}
+
+// Render escribe la página con el código de estado indicado. Primero se genera
+// en un búfer, de modo que un error de plantilla no deja una respuesta a medias.
+func (r *Renderer) Render(w http.ResponseWriter, status int, name string, data Page) error {
+	t, ok := r.pages[name]
+	if !ok {
+		return fmt.Errorf("plantilla desconocida: %s", name)
+	}
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, "layout", data); err != nil {
+		return fmt.Errorf("ejecutar plantilla %s: %w", name, err)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+// Static devuelve un handler que sirve los archivos estáticos (CSS) embebidos.
+func Static() (http.Handler, error) {
+	sub, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		return nil, fmt.Errorf("abrir archivos estáticos: %w", err)
+	}
+	return http.FileServerFS(sub), nil
+}

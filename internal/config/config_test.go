@@ -1,0 +1,76 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestLoadDefaults(t *testing.T) {
+	cfg, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg != Defaults() {
+		t.Errorf("sin variables se esperaban los valores por defecto, got %+v", cfg)
+	}
+	if cfg.Addr != ":8080" || cfg.TokenTTL != 24*time.Hour || cfg.ResetCodeTTL != 15*time.Minute ||
+		cfg.HashIterations != 600_000 || cfg.FixturesDir != "fixtures" || !cfg.LoadFixtures ||
+		cfg.CookieSecure || cfg.LogMails {
+		t.Errorf("valores por defecto inesperados: %+v", cfg)
+	}
+}
+
+func TestLoadOverrides(t *testing.T) {
+	cfg, err := Load(env(map[string]string{
+		"TICKETFLOW_ADDR":                     "127.0.0.1:9000",
+		"TICKETFLOW_TOKEN_TTL":                "2h30m",
+		"TICKETFLOW_RESET_CODE_TTL":           "5m",
+		"TICKETFLOW_PASSWORD_HASH_ITERATIONS": "20000",
+		"TICKETFLOW_FIXTURES_DIR":             "/tmp/fx",
+		"TICKETFLOW_LOAD_FIXTURES":            "false",
+		"TICKETFLOW_COOKIE_SECURE":            "true",
+		"TICKETFLOW_LOG_MAILS":                "1",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{
+		Addr: "127.0.0.1:9000", TokenTTL: 150 * time.Minute, ResetCodeTTL: 5 * time.Minute,
+		HashIterations: 20000, FixturesDir: "/tmp/fx", LoadFixtures: false,
+		CookieSecure: true, LogMails: true,
+	}
+	if cfg != want {
+		t.Errorf("got %+v, want %+v", cfg, want)
+	}
+}
+
+func TestLoadInvalidValues(t *testing.T) {
+	cases := []struct {
+		key, value, contains string
+	}{
+		{"TICKETFLOW_TOKEN_TTL", "mucho", "TICKETFLOW_TOKEN_TTL"},
+		{"TICKETFLOW_TOKEN_TTL", "0s", "positiva"},
+		{"TICKETFLOW_TOKEN_TTL", "-1h", "positiva"},
+		{"TICKETFLOW_RESET_CODE_TTL", "x", "TICKETFLOW_RESET_CODE_TTL"},
+		{"TICKETFLOW_PASSWORD_HASH_ITERATIONS", "abc", "entero"},
+		{"TICKETFLOW_PASSWORD_HASH_ITERATIONS", "100", "mínimo"},
+		{"TICKETFLOW_LOAD_FIXTURES", "quizá", "booleano"},
+		{"TICKETFLOW_COOKIE_SECURE", "si", "booleano"},
+		{"TICKETFLOW_LOG_MAILS", "2", "booleano"},
+	}
+	for _, c := range cases {
+		_, err := Load(env(map[string]string{c.key: c.value}))
+		if err == nil {
+			t.Errorf("%s=%q: se esperaba un error", c.key, c.value)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.contains) {
+			t.Errorf("%s=%q: el error %q no contiene %q", c.key, c.value, err, c.contains)
+		}
+	}
+}

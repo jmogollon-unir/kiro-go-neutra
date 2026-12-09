@@ -1,0 +1,22 @@
+{{define "content"}}
+<form method="post" action="/app/register" novalidate>
+  <label for="name">Nombre</label>
+  <input id="name" name="name" type="text" autocomplete="name" required maxlength="100" value="{{index .Form "name"}}">
+  {{with index .FieldErrors "name"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="email">Correo electrónico</label>
+  <input id="email" name="email" type="email" autocomplete="email" required value="{{index .Form "email"}}">
+  {{with index .FieldErrors "email"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="password">Contraseña (mínimo 8 caracteres)</label>
+  <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128">
+  {{with index .FieldErrors "password"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="password_confirm">Repite la contraseña</label>
+  <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required>
+  {{with index .FieldErrors "password_confirm"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <button type="submit">Crear cuenta</button>
+</form>
+<p class="links"><a href="/app/login">Ya tengo una cuenta</a></p>
+{{end}}
