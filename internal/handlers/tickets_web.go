@@ -84,6 +84,54 @@ func ticketsURL(values url.Values, mutate func(url.Values)) string {
 
 // ---------- Lista ----------
 
+// fillTicketFilters rellena los datos del formulario de búsqueda a partir de los
+// parámetros de la URL: valores escritos, estados y prioridades marcados y opciones de orden.
+func fillTicketFilters(p *templates.Page, values url.Values) {
+	p.Statuses, p.Priorities = models.TicketStatuses, models.TicketPriorities
+	p.SelectedStatus = map[models.TicketStatus]bool{}
+	p.SelectedPriority = map[models.TicketPriority]bool{}
+	for _, f := range models.TicketSortFields {
+		p.SortOptions = append(p.SortOptions, templates.SortOption{Value: f, Label: sortLabels[f]})
+	}
+	p.Filters = map[string]string{
+		"q": values.Get("q"), "category": values.Get("category"), "assignee_id": values.Get("assignee_id"),
+		"tag": strings.Join(values["tag"], ", "), "created_from": values.Get("created_from"),
+		"created_to": values.Get("created_to"), "sort": values.Get("sort"), "dir": values.Get("dir"),
+	}
+	if p.Filters["sort"] == "" {
+		p.Filters["sort"] = "created_at"
+		if p.Filters["dir"] == "" {
+			p.Filters["dir"] = "desc"
+		}
+	} else if p.Filters["dir"] == "" {
+		p.Filters["dir"] = "asc"
+	}
+	for _, v := range values["status"] {
+		for _, part := range strings.Split(v, ",") {
+			p.SelectedStatus[models.TicketStatus(strings.TrimSpace(part))] = true
+		}
+	}
+	for _, v := range values["priority"] {
+		for _, part := range strings.Split(v, ",") {
+			p.SelectedPriority[models.TicketPriority(strings.TrimSpace(part))] = true
+		}
+	}
+}
+
+// loadAssignees carga los agentes para el filtro por agente. Solo el personal de
+// una organización (no el administrador global, que ve varias) tiene ese filtro.
+func (h *webTickets) loadAssignees(r *http.Request, user *models.User, p *templates.Page) error {
+	if !isStaffRole(user) || user.IsGlobalAdmin() || user.OrganizationID == nil {
+		return nil
+	}
+	agents, err := h.tickets.AssignableAgents(r.Context(), user, *user.OrganizationID)
+	if err != nil {
+		return err
+	}
+	p.Assignees = agents
+	return nil
+}
+
 func (h *webTickets) list(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
 	if !ok {
@@ -97,46 +145,13 @@ func (h *webTickets) list(w http.ResponseWriter, r *http.Request) {
 		Title:            "Tickets",
 		User:             user,
 		Notice:           notice,
-		Statuses:         models.TicketStatuses,
-		Priorities:       models.TicketPriorities,
-		SelectedStatus:   map[models.TicketStatus]bool{},
-		SelectedPriority: map[models.TicketPriority]bool{},
 		ShowOrganization: user.IsGlobalAdmin(),
 	}
-	for _, f := range models.TicketSortFields {
-		page.SortOptions = append(page.SortOptions, templates.SortOption{Value: f, Label: sortLabels[f]})
-	}
-	page.Filters = map[string]string{
-		"q": values.Get("q"), "category": values.Get("category"), "assignee_id": values.Get("assignee_id"),
-		"tag": strings.Join(values["tag"], ", "), "created_from": values.Get("created_from"),
-		"created_to": values.Get("created_to"), "sort": values.Get("sort"), "dir": values.Get("dir"),
-	}
-	if page.Filters["sort"] == "" {
-		page.Filters["sort"] = "created_at"
-		if page.Filters["dir"] == "" {
-			page.Filters["dir"] = "desc"
-		}
-	} else if page.Filters["dir"] == "" {
-		page.Filters["dir"] = "asc"
-	}
-	for _, s := range values["status"] {
-		for _, part := range strings.Split(s, ",") {
-			page.SelectedStatus[models.TicketStatus(strings.TrimSpace(part))] = true
-		}
-	}
-	for _, p := range values["priority"] {
-		for _, part := range strings.Split(p, ",") {
-			page.SelectedPriority[models.TicketPriority(strings.TrimSpace(part))] = true
-		}
-	}
-
-	if isStaffRole(user) && !user.IsGlobalAdmin() && user.OrganizationID != nil {
-		agents, err := h.tickets.AssignableAgents(r.Context(), user, *user.OrganizationID)
-		if err != nil {
-			h.fail(w, user, err)
-			return
-		}
-		page.Assignees = agents
+	fillTicketFilters(&page, values)
+	page.ExportURL = exportLink(values)
+	if err := h.loadAssignees(r, user, &page); err != nil {
+		h.fail(w, user, err)
+		return
 	}
 
 	q, err := parseTicketQuery(values)

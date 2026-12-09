@@ -2,7 +2,10 @@ module ticketflow
 
 go 1.27.5
 
-require modernc.org/sqlite v1.64.0
+require (
+	github.com/go-pdf/fpdf v0.9.0
+	modernc.org/sqlite v1.64.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect

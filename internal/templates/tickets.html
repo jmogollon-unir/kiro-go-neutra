@@ -8,63 +8,11 @@
 {{end}}
 
 <form class="filters" method="get" action="/app/tickets">
-  <div>
-    <label for="q">Buscar en título y descripción</label>
-    <input id="q" name="q" type="search" maxlength="200" value="{{index .Filters "q"}}">
-  </div>
-  <fieldset>
-    <legend>Estado</legend>
-    {{range .Statuses}}<label class="check"><input type="checkbox" name="status" value="{{.}}"{{if index $.SelectedStatus .}} checked{{end}}>{{.Label}}</label>{{end}}
-  </fieldset>
-  <fieldset>
-    <legend>Prioridad</legend>
-    {{range .Priorities}}<label class="check"><input type="checkbox" name="priority" value="{{.}}"{{if index $.SelectedPriority .}} checked{{end}}>{{.Label}}</label>{{end}}
-  </fieldset>
-  <div>
-    <label for="category">Categoría</label>
-    <input id="category" name="category" type="text" maxlength="50" value="{{index .Filters "category"}}">
-  </div>
-  <div>
-    <label for="tag">Etiquetas (separadas por comas)</label>
-    <input id="tag" name="tag" type="text" value="{{index .Filters "tag"}}">
-  </div>
-  {{if .Assignees}}
-  <div>
-    {{$assignee := index .Filters "assignee_id"}}
-    <label for="assignee_id">Agente</label>
-    <select id="assignee_id" name="assignee_id">
-      <option value="">Todos</option>
-      <option value="none"{{if eq $assignee "none"}} selected{{end}}>Sin asignar</option>
-      {{range .Assignees}}<option value="{{.ID}}"{{if eq (printf "%d" .ID) $assignee}} selected{{end}}>{{.Name}}</option>{{end}}
-    </select>
-  </div>
-  {{end}}
-  <div>
-    <label for="created_from">Creado desde</label>
-    <input id="created_from" name="created_from" type="date" value="{{index .Filters "created_from"}}">
-  </div>
-  <div>
-    <label for="created_to">Creado hasta</label>
-    <input id="created_to" name="created_to" type="date" value="{{index .Filters "created_to"}}">
-  </div>
-  <div>
-    {{$sort := index .Filters "sort"}}
-    <label for="sort">Ordenar por</label>
-    <select id="sort" name="sort">
-      {{range .SortOptions}}<option value="{{.Value}}"{{if eq .Value $sort}} selected{{end}}>{{.Label}}</option>{{end}}
-    </select>
-  </div>
-  <div>
-    {{$dir := index .Filters "dir"}}
-    <label for="dir">Sentido</label>
-    <select id="dir" name="dir">
-      <option value="desc"{{if eq $dir "desc"}} selected{{end}}>Descendente</option>
-      <option value="asc"{{if eq $dir "asc"}} selected{{end}}>Ascendente</option>
-    </select>
-  </div>
+  {{template "ticket_filters_fields" .}}
   <div class="buttons">
     <button type="submit">Buscar</button>
     <a href="/app/tickets">Limpiar</a>
+    {{if .ExportURL}}<a href="{{.ExportURL}}">Exportar estos resultados</a>{{end}}
   </div>
 </form>
 

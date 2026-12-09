@@ -22,6 +22,8 @@ type Config struct {
 	// BaseURL es la URL pública de la aplicación, sin barra final. Se usa para
 	// construir los enlaces que se envían por correo.
 	BaseURL string
+	// ExportMaxRows es el máximo de tickets que admite una exportación.
+	ExportMaxRows int
 	// HashIterations es el número de iteraciones de PBKDF2 para las contraseñas.
 	HashIterations int
 	// FixturesDir es el directorio con los datos de prueba en JSON.
@@ -36,11 +38,16 @@ type Config struct {
 
 // Valores por defecto.
 const (
-	DefaultAddr           = ":8080"
-	DefaultTokenTTL       = 24 * time.Hour
-	DefaultResetCodeTTL   = 15 * time.Minute
-	DefaultInvitationTTL  = 72 * time.Hour
-	DefaultBaseURL        = "http://localhost:8080"
+	DefaultAddr          = ":8080"
+	DefaultTokenTTL      = 24 * time.Hour
+	DefaultResetCodeTTL  = 15 * time.Minute
+	DefaultInvitationTTL = 72 * time.Hour
+	DefaultBaseURL       = "http://localhost:8080"
+	DefaultExportMaxRows = 5000
+
+	// MaxExportMaxRows es el máximo aceptado al leer el entorno; una
+	// exportación se genera en memoria.
+	MaxExportMaxRows      = 100_000
 	DefaultHashIterations = 600_000
 	DefaultFixturesDir    = "fixtures"
 
@@ -56,6 +63,7 @@ func Defaults() Config {
 		ResetCodeTTL:   DefaultResetCodeTTL,
 		InvitationTTL:  DefaultInvitationTTL,
 		BaseURL:        DefaultBaseURL,
+		ExportMaxRows:  DefaultExportMaxRows,
 		HashIterations: DefaultHashIterations,
 		FixturesDir:    DefaultFixturesDir,
 		LoadFixtures:   true,
@@ -97,6 +105,17 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.LogMails, err = boolean(getenv, "TICKETFLOW_LOG_MAILS", cfg.LogMails); err != nil {
 		return Config{}, err
+	}
+
+	if v := getenv("TICKETFLOW_EXPORT_MAX_ROWS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("TICKETFLOW_EXPORT_MAX_ROWS: %q no es un entero", v)
+		}
+		if n < 1 || n > MaxExportMaxRows {
+			return Config{}, fmt.Errorf("TICKETFLOW_EXPORT_MAX_ROWS: debe estar entre 1 y %d", MaxExportMaxRows)
+		}
+		cfg.ExportMaxRows = n
 	}
 
 	if v := getenv("TICKETFLOW_PASSWORD_HASH_ITERATIONS"); v != "" {

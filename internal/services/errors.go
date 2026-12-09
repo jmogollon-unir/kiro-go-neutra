@@ -42,6 +42,8 @@ var (
 	// ErrOrganizationRequired indica que la operación exige pertenecer a una
 	// organización y el usuario no pertenece a ninguna.
 	ErrOrganizationRequired = errors.New("debes pertenecer a una organización para crear tickets")
+	// ErrExportTooLarge indica que la exportación tiene más tickets que el máximo permitido.
+	ErrExportTooLarge = errors.New("la exportación supera el número máximo de tickets; acota la búsqueda")
 	// ErrMailFailed indica que no se pudo enviar el correo de invitación.
 	ErrMailFailed = errors.New("no se pudo enviar el correo")
 )

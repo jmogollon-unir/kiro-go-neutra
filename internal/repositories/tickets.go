@@ -307,6 +307,39 @@ func (r *TicketRepository) CountByStatus(ctx context.Context, f models.TicketFil
 	return counts, rows.Err()
 }
 
+// CountByAssigneeAndStatus cuenta los tickets que cumplen el filtro agrupados
+// por agente y estado. Los tickets sin agente forman un grupo con AssigneeID nil.
+// El orden de los grupos no está definido.
+func (r *TicketRepository) CountByAssigneeAndStatus(ctx context.Context, f models.TicketFilter) ([]models.AssigneeStatusCount, error) {
+	cond, args := where(f, true)
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT t.assignee_id, COALESCE(a.name, ''), t.status, COUNT(*)
+		   FROM tickets t
+		   LEFT JOIN users a ON a.id = t.assignee_id`+cond+`
+		  GROUP BY t.assignee_id, t.status`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("contar tickets por agente: %w", err)
+	}
+	defer rows.Close()
+
+	var out []models.AssigneeStatusCount
+	for rows.Next() {
+		var (
+			c        models.AssigneeStatusCount
+			assignee sql.NullInt64
+		)
+		if err := rows.Scan(&assignee, &c.AssigneeName, &c.Status, &c.Count); err != nil {
+			return nil, fmt.Errorf("leer recuento: %w", err)
+		}
+		if assignee.Valid {
+			id := assignee.Int64
+			c.AssigneeID = &id
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 // Update aplica los cambios parciales en una transacción: lee los valores
 // actuales y escribe los resultantes, de modo que dos actualizaciones de
 // campos distintos no se pisan. Devuelve ErrNotFound si el ticket no existe.

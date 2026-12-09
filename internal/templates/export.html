@@ -1,0 +1,52 @@
+{{define "content"}}
+<section>
+  <h2>Tickets</h2>
+  <p>Se exportan los tickets que puedes ver y que cumplan la búsqueda, hasta {{.MaxExportRows}} por archivo. El CSV incluye todos los campos; el PDF es un resumen con título, estado, prioridad y fecha. El ZIP contiene los dos.</p>
+  <form class="filters" method="get" action="/app/export/tickets" novalidate>
+    {{template "ticket_filters_fields" .}}
+    {{$format := index .Form "format"}}
+    <div>
+      <label for="format">Formato</label>
+      <select id="format" name="format">
+        {{range .ExportFormats}}<option value="{{.Value}}"{{if eq .Value $format}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      {{with index .FieldErrors "format"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+    <div>
+      <label for="filename">Nombre del archivo (sin extensión)</label>
+      <input id="filename" name="filename" type="text" maxlength="100" placeholder="tickets-AAAA-MM-DD" value="{{index .Form "filename"}}">
+      {{with index .FieldErrors "filename"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+    <div class="buttons">
+      <button type="submit">Descargar</button>
+      <a href="/app/export">Limpiar</a>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Informe mensual</h2>
+  <p>Tickets creados en el mes, por agente asignado y estado actual (abiertos, en progreso, en espera, resueltos y cerrados).</p>
+  <form class="filters" method="get" action="/app/export/monthly" novalidate>
+    {{$mformat := index .Form "monthly_format"}}
+    <div>
+      <label for="month">Mes</label>
+      <input id="month" name="month" type="month" required value="{{index .Form "monthly_month"}}">
+      {{with index .FieldErrors "monthly_month"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+    <div>
+      <label for="monthly_format">Formato</label>
+      <select id="monthly_format" name="format">
+        {{range .ExportFormats}}<option value="{{.Value}}"{{if eq .Value $mformat}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      {{with index .FieldErrors "monthly_format"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+    <div>
+      <label for="monthly_filename">Nombre del archivo (sin extensión)</label>
+      <input id="monthly_filename" name="filename" type="text" maxlength="100" placeholder="informe-mensual-AAAA-MM" value="{{index .Form "monthly_filename"}}">
+      {{with index .FieldErrors "monthly_filename"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+    <div class="buttons"><button type="submit">Descargar informe</button></div>
+  </form>
+</section>
+{{end}}

@@ -19,7 +19,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Errorf("sin variables se esperaban los valores por defecto, got %+v", cfg)
 	}
 	if cfg.Addr != ":8080" || cfg.TokenTTL != 24*time.Hour || cfg.ResetCodeTTL != 15*time.Minute ||
-		cfg.InvitationTTL != 72*time.Hour || cfg.BaseURL != "http://localhost:8080" ||
+		cfg.InvitationTTL != 72*time.Hour || cfg.ExportMaxRows != 5000 || cfg.BaseURL != "http://localhost:8080" ||
 		cfg.HashIterations != 600_000 || cfg.FixturesDir != "fixtures" || !cfg.LoadFixtures ||
 		cfg.CookieSecure || cfg.LogMails {
 		t.Errorf("valores por defecto inesperados: %+v", cfg)
@@ -33,6 +33,7 @@ func TestLoadOverrides(t *testing.T) {
 		"TICKETFLOW_RESET_CODE_TTL":           "5m",
 		"TICKETFLOW_INVITATION_TTL":           "48h",
 		"TICKETFLOW_BASE_URL":                 "https://tickets.example.com/",
+		"TICKETFLOW_EXPORT_MAX_ROWS":          "250",
 		"TICKETFLOW_PASSWORD_HASH_ITERATIONS": "20000",
 		"TICKETFLOW_FIXTURES_DIR":             "/tmp/fx",
 		"TICKETFLOW_LOAD_FIXTURES":            "false",
@@ -44,7 +45,7 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	want := Config{
 		Addr: "127.0.0.1:9000", TokenTTL: 150 * time.Minute, ResetCodeTTL: 5 * time.Minute,
-		InvitationTTL: 48 * time.Hour, BaseURL: "https://tickets.example.com",
+		InvitationTTL: 48 * time.Hour, BaseURL: "https://tickets.example.com", ExportMaxRows: 250,
 		HashIterations: 20000, FixturesDir: "/tmp/fx", LoadFixtures: false,
 		CookieSecure: true, LogMails: true,
 	}
@@ -67,6 +68,10 @@ func TestLoadInvalidValues(t *testing.T) {
 		{"TICKETFLOW_BASE_URL", "ftp://tickets.example.com", "TICKETFLOW_BASE_URL"},
 		{"TICKETFLOW_BASE_URL", "https://user:pw@tickets.example.com", "TICKETFLOW_BASE_URL"},
 		{"TICKETFLOW_BASE_URL", "https://tickets.example.com/?x=1", "TICKETFLOW_BASE_URL"},
+		{"TICKETFLOW_EXPORT_MAX_ROWS", "muchas", "entero"},
+		{"TICKETFLOW_EXPORT_MAX_ROWS", "0", "entre 1 y"},
+		{"TICKETFLOW_EXPORT_MAX_ROWS", "-5", "entre 1 y"},
+		{"TICKETFLOW_EXPORT_MAX_ROWS", "100001", "entre 1 y"},
 		{"TICKETFLOW_PASSWORD_HASH_ITERATIONS", "abc", "entero"},
 		{"TICKETFLOW_PASSWORD_HASH_ITERATIONS", "100", "mínimo"},
 		{"TICKETFLOW_LOAD_FIXTURES", "quizá", "booleano"},

@@ -111,6 +111,20 @@ func (s stubTickets) AssignableAgents(context.Context, *models.User, int64) ([]*
 	return nil, s.err
 }
 
+// stubReports devuelve el mismo error en todas las operaciones.
+type stubReports struct{ err error }
+
+func (s stubReports) ExportTickets(context.Context, *models.User, services.TicketQuery) ([]*models.Ticket, error) {
+	return []*models.Ticket{}, s.err
+}
+func (s stubReports) MonthlyReport(context.Context, *models.User, services.MonthlyQuery) (*models.MonthlyReport, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &models.MonthlyReport{Month: "2025-02", Agents: []models.MonthlyAgentRow{}}, nil
+}
+func (s stubReports) MaxRows() int { return 100 }
+
 func newRouter(t *testing.T, auth AuthService) (http.Handler, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
@@ -127,7 +141,7 @@ func newRouter(t *testing.T, auth AuthService) (http.Handler, *bytes.Buffer) {
 		adminErr = sa.err
 	}
 	h, err := NewRouter(Deps{
-		Auth: auth, Orgs: stubOrgs{err: adminErr}, Members: stubMembers{err: adminErr}, Tickets: stubTickets{err: adminErr}, Renderer: renderer, Static: static,
+		Auth: auth, Orgs: stubOrgs{err: adminErr}, Members: stubMembers{err: adminErr}, Tickets: stubTickets{err: adminErr}, Reports: stubReports{err: adminErr}, Renderer: renderer, Static: static,
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	})
 	if err != nil {
@@ -367,7 +381,7 @@ func fullRouter(t *testing.T, orgs OrganizationService, members MembershipServic
 	static, _ := templates.Static()
 	h, err := NewRouter(Deps{
 		Auth: userAuth{user: &models.User{ID: 1, Role: models.RoleGlobalAdmin, Active: true, OrganizationActive: true}},
-		Orgs: orgs, Members: members, Tickets: tk, Renderer: renderer, Static: static,
+		Orgs: orgs, Members: members, Tickets: tk, Reports: stubReports{}, Renderer: renderer, Static: static,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {

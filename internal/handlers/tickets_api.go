@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 
@@ -61,21 +60,8 @@ func (a *ticketAPI) actor(r *http.Request) *models.User {
 	return u
 }
 
-// writeQueryError responde 400 a los parámetros de búsqueda no válidos y
-// delega cualquier otro error en la traducción habitual.
 func (a *ticketAPI) writeQueryError(w http.ResponseWriter, err error) {
-	var (
-		qe *queryError
-		ve *services.ValidationError
-	)
-	switch {
-	case errors.As(err, &qe):
-		writeError(w, http.StatusBadRequest, "invalid_query", "parámetro de búsqueda no válido", map[string]string{qe.Param: qe.Message})
-	case errors.As(err, &ve):
-		writeError(w, http.StatusBadRequest, "invalid_query", "parámetros de búsqueda no válidos", ve.Fields)
-	default:
-		writeServiceError(w, a.log, err)
-	}
+	writeQueryError(w, a.log, err)
 }
 
 func (a *ticketAPI) create(w http.ResponseWriter, r *http.Request) {

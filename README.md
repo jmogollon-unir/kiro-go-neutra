@@ -10,13 +10,21 @@ API REST JSON bajo `/api/v1` y panel web renderizado en servidor bajo `/app`.
 | 1. Autenticación y sesiones | Completo |
 | 2. Organizaciones, usuarios y roles | Completo |
 | 3. Gestión de tickets | Completo |
+| 4. Reportes y exportación | Completo |
 
 ## Pila tecnológica y dependencias
 
 - Go 1.27.5, `net/http` con el enrutado de Go 1.22+ (`"POST /ruta/{id}"`), `html/template`, `database/sql`, `log/slog` y `testing`.
 - Base de datos SQLite **en memoria**, creada al arrancar y cargada desde `fixtures/*.json`. No se usa ningún servicio externo.
 
-**Única dependencia directa: `modernc.org/sqlite`.** Es el driver de `database/sql` para SQLite en Go puro, por lo que no necesita CGO. La biblioteca estándar no incluye ningún driver. Las demás entradas de `go.mod` (`modernc.org/libc`, `golang.org/x/sys`, etc.) son dependencias indirectas del propio driver.
+**Dependencias directas (2):**
+
+| Dependencia | Para qué | Por qué esta |
+|---|---|---|
+| `modernc.org/sqlite` | Driver de `database/sql` para SQLite. | Es Go puro, sin CGO. La biblioteca estándar no incluye ningún driver. |
+| `github.com/go-pdf/fpdf` | Generar los PDF de las exportaciones. | Go puro, sin CGO ni binarios externos, licencia MIT, y es la continuación mantenida de `gofpdf` (archivado). Genera PDF con las fuentes estándar, sin servicios externos. Se descartaron `unidoc` (licencia comercial/AGPL) y las soluciones que lanzan un navegador o `wkhtmltopdf`, que exigen un binario externo. |
+
+Las demás entradas de `go.mod` (`modernc.org/libc`, `golang.org/x/sys`, etc.) son dependencias indirectas del driver SQLite. `fpdf` no añade ninguna.
 
 Decisiones para no añadir más dependencias:
 
@@ -28,6 +36,8 @@ Decisiones para no añadir más dependencias:
 | Logging | `log/slog`. |
 | Listados paginados | Tipo genérico `models.Page[T]`. |
 | Búsqueda de texto | `LIKE` parametrizado sobre una columna en minúsculas (sin FTS ni dependencias). |
+| CSV | `encoding/csv`. |
+| ZIP | `archive/zip`. |
 
 ## Arquitectura
 
@@ -38,12 +48,14 @@ internal/
   database/                Apertura de SQLite en memoria y migraciones (migrations/*.sql)
   models/                  Entidades: User, Role, Organization, Invitation, Ticket, Session, PasswordReset
   repositories/            Acceso a datos con database/sql
-  services/                Lógica de negocio y autorización (AuthService, OrganizationService, MembershipService, TicketService)
+  services/                Lógica de negocio y autorización (AuthService, OrganizationService, MembershipService, TicketService, ReportService)
   handlers/                API JSON (/api/v1), panel web (/app), middleware y router
   templates/               Plantillas html/template y CSS embebidos
   mailer/                  Interfaz Mailer y MemoryMailer
   security/                Hash de contraseñas, tokens y códigos
+  export/                  Generación de CSV, PDF y ZIP, y validación del nombre de archivo
   seed/                    Carga de fixtures/*.json
+  testutil/                Utilidades solo para pruebas (extracción de texto de PDF)
   app/                     Ensamblado de todas las capas
 fixtures/                  Datos de prueba en JSON
 ```
@@ -69,6 +81,7 @@ go test -race ./...                # con el detector de carreras
 | `TICKETFLOW_TOKEN_TTL` | `24h` | Vigencia del token de acceso (formato de `time.ParseDuration`). |
 | `TICKETFLOW_RESET_CODE_TTL` | `15m` | Vigencia del código de recuperación. |
 | `TICKETFLOW_INVITATION_TTL` | `72h` | Vigencia del enlace de invitación. |
+| `TICKETFLOW_EXPORT_MAX_ROWS` | `5000` | Máximo de tickets por exportación (de 1 a 100 000). Una exportación se genera en memoria. |
 | `TICKETFLOW_PASSWORD_HASH_ITERATIONS` | `600000` | Iteraciones de PBKDF2 (mínimo 10 000). |
 | `TICKETFLOW_FIXTURES_DIR` | `fixtures` | Carpeta con los JSON de datos de prueba. |
 | `TICKETFLOW_LOAD_FIXTURES` | `true` | Si es `false`, la base de datos arranca vacía. |
@@ -257,6 +270,88 @@ curl -s "localhost:8080/api/v1/tickets?q=vpn&status=open,in_progress&priority=hi
 
 Un ticket que existe pero queda fuera del ámbito del usuario devuelve `404`, igual que uno inexistente. El `403` se reserva para quien ve el ticket pero no puede hacer esa operación.
 
+## Exportación e informes (módulo 4)
+
+Todo lo que se exporta respeta la visibilidad de cada rol: un usuario obtiene en sus archivos lo mismo que ve en el listado y nada más (ver la tabla de «Quién puede hacer qué» de los tickets). Los clientes exportan solo los tickets que crearon; el personal, los de su organización; el administrador global, todos.
+
+### Endpoints
+
+| Método y ruta | Descripción |
+|---|---|
+| `GET /api/v1/tickets/export` | Exporta los tickets que cumplan la búsqueda. |
+| `GET /api/v1/reports/monthly` | Informe mensual en JSON. |
+| `GET /api/v1/reports/monthly/export` | Exporta el informe mensual. |
+
+Las tres rutas requieren un token Bearer. Las exportaciones responden con un archivo adjunto (`Content-Disposition: attachment`); si algo falla, responden con un error JSON normal y nunca con un archivo.
+
+**Parámetros de las exportaciones.** Los de búsqueda de `GET /api/v1/tickets` (con las mismas reglas: `q`, `status`, `priority`, `category`, `tag`, `assignee_id`, fechas, `organization_id`, `sort` y `dir`) más:
+
+| Parámetro | Descripción |
+|---|---|
+| `format` | `csv` (por defecto), `pdf` o `zip`. |
+| `filename` | Nombre del archivo de salida, **sin extensión** (la pone el servidor). Por defecto `tickets-AAAA-MM-DD` o `informe-mensual-AAAA-MM`. |
+
+`limit` y `offset` se **rechazan** (`400`) en las exportaciones: se exportan todos los tickets que cumplan la búsqueda, ordenados como en el listado. Cualquier parámetro desconocido o mal formado devuelve `400 invalid_query` con el parámetro en `error.fields`, igual que el listado.
+
+```sh
+# Los tickets urgentes o altos de este año, en CSV, con un nombre elegido
+curl -s -OJ "localhost:8080/api/v1/tickets/export?priority=urgent,high&created_from=2025-01-01&filename=urgentes-2025" \
+  -H "Authorization: Bearer $TOKEN"
+
+# El mismo resumen en PDF, y los dos formatos juntos en un ZIP
+curl -s -o resumen.pdf "localhost:8080/api/v1/tickets/export?format=pdf&priority=urgent" -H "Authorization: Bearer $TOKEN"
+curl -s -o paquete.zip "localhost:8080/api/v1/tickets/export?format=zip&filename=paquete" -H "Authorization: Bearer $TOKEN"
+```
+
+### Formatos
+
+**CSV.** Una fila por ticket con las columnas `id, organization, title, description, status, priority, category, tags, creator, assignee, created_at, updated_at`. Los nombres coinciden con los de la API; `status` y `priority` van como código (`in_progress`, `urgent`), las etiquetas separadas por `;` y las fechas en RFC 3339 UTC. Empieza por un BOM UTF-8 (para que Excel muestre bien los acentos) y usa saltos de línea CRLF; los campos con comas, comillas o saltos de línea van entrecomillados.
+
+**PDF.** Un resumen con **título, estado, prioridad y fecha de creación** de cada ticket (más el número), con el título del documento, quién lo generó y cuándo, el número de tickets y «Página X de Y» en el pie. La cabecera de la tabla se repite en cada página. Es un resumen: no lleva descripciones.
+
+**ZIP.** Contiene `<nombre>.csv` y `<nombre>.pdf`, con el mismo contenido que las descargas sueltas.
+
+### Nombre del archivo de salida
+
+El usuario elige el nombre (`filename`) y el servidor añade la extensión del formato. Se aceptan letras (también con acentos), números, espacios, guiones, guiones bajos y puntos, de 1 a 100 caracteres. Si el usuario escribe la extensión del formato elegido (`informe.csv` con `format=csv`), se quita para no duplicarla.
+
+Se rechazan (`400`) los nombres con separadores de ruta (`/`, `\`), `:`, comillas, `;`, caracteres de control (incluidos saltos de línea) o de formato (por ejemplo el que invierte el sentido del texto), emoji, los que empiezan o terminan en punto o contienen `..`, y los nombres reservados de Windows (`CON`, `NUL`, `COM1`...). El mismo nombre se usa para las entradas del ZIP.
+
+### Informe mensual
+
+`GET /api/v1/reports/monthly?month=AAAA-MM[&organization_id=N]` cuenta, **por agente asignado y estado**, los tickets **creados durante el mes** (en UTC, del primer segundo del día 1 al último del último día). Sin `month` se usa el mes actual.
+
+```json
+{"month": "2025-02", "from": "2025-02-01T00:00:00Z", "to": "2025-02-28T23:59:59Z",
+ "agents": [
+   {"agent_id": 3, "agent_name": "Alicia Agente de Soporte", "open": 0, "in_progress": 0, "on_hold": 0, "resolved": 1, "closed": 1, "total": 2},
+   {"agent_id": null, "agent_name": "", "open": 1, "in_progress": 0, "on_hold": 0, "resolved": 0, "closed": 0, "total": 1}],
+ "totals": {"agent_id": null, "agent_name": "", "open": 1, "in_progress": 0, "on_hold": 0, "resolved": 1, "closed": 1, "total": 3}}
+```
+
+- **Qué significa «abiertos» y «cerrados».** Son los estados `open` y `closed` **actuales** de los tickets creados ese mes. Junto a ellos se muestran los otros tres estados (`in_progress`, `on_hold`, `resolved`) para que la suma cuadre con el total; quien quiera «sin cerrar» suma todos menos `closed`.
+- **Filas.** Una por agente, ordenadas por nombre sin distinguir mayúsculas, y al final la de los tickets **sin agente** (`agent_id: null`) si los hay. Un agente solo aparece si tiene tickets ese mes. `totals` suma todas las filas.
+- **Ámbito.** Se calcula con los tickets que el usuario puede ver. Un cliente obtiene el desglose de **sus** tickets. El administrador global suma todas las organizaciones, o una si indica `organization_id`; los demás solo pueden indicar la suya (otra devuelve `404`).
+- **Exportación.** `GET /api/v1/reports/monthly/export` acepta `month`, `organization_id`, `format` y `filename`. El CSV lleva las columnas `month, agent_id, agent_name, open, in_progress, on_hold, resolved, closed, total`, con la fila «Sin asignar» y una última fila «Total». El PDF es la tabla del informe con el mes en español («febrero de 2025»).
+
+### Panel web
+
+| Ruta | Descripción |
+|---|---|
+| `GET /app/export` | **Página de exportación.** Formulario de tickets (con los mismos filtros que el listado, **formato** y **nombre del archivo**) y formulario del informe mensual (mes, formato y nombre). |
+| `GET /app/export/tickets`, `GET /app/export/monthly` | Descargan el archivo. Si hay un error (formato, nombre, filtro, demasiados tickets), vuelven a mostrar la página con el mensaje junto al campo y conservando lo escrito. |
+
+La lista de tickets tiene un enlace «Exportar estos resultados» que abre la página de exportación con la búsqueda actual ya rellenada. Las descargas son de lectura y usan `GET`, así que no necesitan protección contra peticiones entre orígenes: un sitio ajeno no puede leer la respuesta.
+
+### Decisiones de diseño y seguridad
+
+- **Protección contra la inyección de fórmulas en el CSV.** Un título o una descripción como `=HYPERLINK("http://sitio-malicioso","pulsa")` se ejecutaría como fórmula cuando un agente abriera el CSV en Excel o LibreOffice. Toda celda de texto escrita por un usuario que empiece por `=`, `+`, `-`, `@`, tabulador o retorno de carro se exporta con una comilla simple delante (recomendación de OWASP). La API sigue devolviendo el texto original. La comilla es visible en la hoja de cálculo; a cambio, el CSV es seguro. Las columnas que genera el sistema (identificador, estado, prioridad, fechas) no se tocan.
+- **Nombre de archivo y cabecera.** Además de validar el nombre, `Content-Disposition` lo vuelve a sanear y lo envía en dos formas: un nombre ASCII de respaldo y el nombre completo codificado según RFC 5987. Así un nombre con acentos funciona y ninguna entrada puede inyectar cabeceras ni proponer una ruta. En el ZIP, las entradas no pueden llevar rutas (no hay «zip slip»).
+- **Límite de tamaño.** Una exportación se genera en memoria, así que se limita a `TICKETFLOW_EXPORT_MAX_ROWS` tickets (5000 por defecto). Si la búsqueda tiene más, se responde `422 export_too_large` pidiendo que se acote, en lugar de truncar el resultado en silencio. El límite cuenta lo que ve cada usuario.
+- **Mismo código de búsqueda.** La exportación llama a la misma construcción de filtros y de ámbito que el listado, así que no puede devolver más de lo que el listado devolvería. Hay pruebas que comparan, para una treintena de búsquedas, que el CSV contiene los mismos tickets y en el mismo orden que el listado.
+- **Registro.** Cada exportación deja una línea (`usuario`, tipo, formato, número de filas y bytes). No se registran la búsqueda, el nombre elegido ni el contenido.
+- **Respuestas.** Las descargas llevan `Content-Length`, `X-Content-Type-Options: nosniff` y `Cache-Control: no-store`, como el resto de respuestas.
+
 ## Panel web
 
 | Ruta | Quién | Descripción |
@@ -325,6 +420,12 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 - Un `404` o un `405` de una ruta inexistente de la API devuelve el texto plano de `net/http`, no JSON.
 - No hay comentarios, historial de cambios ni adjuntos en los tickets, ni notificaciones por correo al asignarlos o cambiar su estado. Tampoco hay reglas de transición entre estados: el personal puede pasar de cualquier estado a cualquier otro.
 - Al desactivar a un agente o degradarlo, sus tickets asignados siguen a su nombre hasta que alguien los reasigne; ya no se le podrán asignar nuevos.
+- **Fuentes del PDF.** Usa las fuentes estándar de PDF (Helvetica), que cubren el español y el alfabeto occidental (Windows-1252). Los caracteres que no existen en esa codificación (japonés, árabe, emoji...) aparecen como un punto en el PDF; el CSV conserva el texto original. Para cubrirlos habría que incrustar una fuente TrueType.
+- **Títulos largos en el PDF.** El resumen muestra cada título en una línea y lo acorta con «...» si no cabe en la columna. El texto completo está en el CSV.
+- **«Mensual» es por fecha de creación.** El informe cuenta los tickets creados en el mes con su estado de hoy. No dice cuántos se cerraron durante el mes, porque la aplicación no guarda la fecha de cierre ni el historial de estados. Eso exigiría registrar cada cambio de estado.
+- **Un agente sin tickets ese mes no aparece** en el informe, aunque exista.
+- **El CSV lleva BOM UTF-8**, que Excel necesita para los acentos. Algunos lectores programáticos lo muestran como un carácter extra al inicio de la primera cabecera; hay que quitarlo.
+- **Las exportaciones no son en streaming**: se construyen enteras en memoria (de ahí el máximo de filas). Los bytes de un PDF no son idénticos entre dos ejecuciones aunque el contenido sí lo sea, porque `fpdf` no ordena todas sus estructuras internas.
 - La búsqueda de texto recorre la tabla (`LIKE '%...%'`). Es suficiente para el volumen de esta aplicación en memoria, pero no escalaría a millones de tickets sin un índice de texto completo.
 - Las categorías son texto libre, no una lista administrada: «Red» y «red» se tratan como la misma al filtrar, pero «Redes» es otra.
 - El binario usa `MemoryMailer`: no sale ningún correo real. Para probar a mano las invitaciones y la recuperación, arranca con `TICKETFLOW_LOG_MAILS=true` y copia el enlace o el código del log.
@@ -337,4 +438,6 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 - `repositories`: contra SQLite real (unicidad, expiración, cascadas, restricciones de rol y organización, paginación, atomicidad de los cambios de contraseña y de la aceptación de invitaciones). Para los tickets: cada filtro por separado y combinados, comodines `%` y `_` literales, búsqueda con mayúsculas no ASCII, rangos de fechas inclusivos, cada campo de orden en ambos sentidos, orden estable al paginar, intentos de inyección SQL en `sort`, texto, categoría y etiquetas, e integridad del índice de búsqueda al editar.
 - `services`: matriz de permisos de los tickets por rol, organización y propiedad (ver, listar, crear, editar, cambiar estado, asignar, eliminar), validación de campos y consultas, y recuentos por estado. Además, matrices de permisos por rol y organización, flujos completos de invitación, cambio de rol y desactivación con un reloj simulado para comprobar la caducidad, y uso concurrente de códigos e invitaciones.
 - `handlers` y `templates`: traducción de errores a HTTP, rutas protegidas, parámetros de paginación, escape de HTML y navegación según el rol.
-- `app`: pruebas de extremo a extremo con un servidor HTTP real, los fixtures reales y el correo en memoria, tanto para la API como para el panel web (con cookies y peticiones entre orígenes). Para los tickets comprueban, con los 12 tickets de los fixtures, qué ve cada rol, cada filtro y el orden resultante de cada campo, la paginación, el recuento por estado, cada operación y sus permisos, los errores de consulta y el escape de contenido guardado en el panel.
+- `export`: el CSV (formato, BOM, CRLF, comas, comillas y saltos de línea, Unicode, **neutralización de fórmulas** en cada columna de texto), el PDF (estructura válida, texto extraído de las páginas, acentos y caracteres especiales, caracteres fuera de la fuente, títulos largos, paginación con cabecera repetida y «Página X de Y», metadatos, documento vacío), el ZIP (entradas, método de compresión, fecha, contenido igual al de los archivos sueltos) y el nombre de archivo (unos 70 nombres válidos y hostiles: rutas, saltos de línea, comillas, nombres reservados, Unicode, longitud, y que `Content-Disposition` no se pueda romper).
+- `repositories` y `services` (informes): el recuento por agente y estado, los límites del mes (primer y último segundo, enero/febrero/marzo, año bisiesto, mes por defecto), el ámbito de cada rol, el orden de las filas, la coherencia de los totales y el máximo de filas (justo en el límite y uno por encima).
+- `app`: pruebas de extremo a extremo con un servidor HTTP real, los fixtures reales y el correo en memoria, tanto para la API como para el panel web (con cookies y peticiones entre orígenes). Para las exportaciones comprueban, con los fixtures, que cada rol obtiene solo lo suyo en CSV, PDF y ZIP (incluido que ningún título ajeno aparece en ningún formato), que la exportación coincide con el listado para una treintena de búsquedas, los valores exactos del informe mensual de enero, febrero y marzo, el límite de filas, el nombre elegido, las entradas hostiles y la exportación desde el panel. Para los tickets comprueban, con los 12 tickets de los fixtures, qué ve cada rol, cada filtro y el orden resultante de cada campo, la paginación, el recuento por estado, cada operación y sus permisos, los errores de consulta y el escape de contenido guardado en el panel.

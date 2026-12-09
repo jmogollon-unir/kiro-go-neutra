@@ -667,3 +667,77 @@ func TestUserListAssignable(t *testing.T) {
 		t.Errorf("organización sin agentes: (%v, %v)", empty, err)
 	}
 }
+
+func TestTicketCountByAssigneeAndStatus(t *testing.T) {
+	e := newTkEnv(t)
+	e.dataset(t)
+	ctx := context.Background()
+
+	type key struct {
+		agent  int64 // 0 = sin agente
+		status models.TicketStatus
+	}
+	counts := func(f models.TicketFilter) map[key]int {
+		t.Helper()
+		rows, err := e.tix.CountByAssigneeAndStatus(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[key]int{}
+		for _, r := range rows {
+			k := key{status: r.Status}
+			if r.AssigneeID != nil {
+				k.agent = *r.AssigneeID
+				if r.AssigneeName != "Usuario agent@acme.test" {
+					t.Errorf("nombre del agente: %q", r.AssigneeName)
+				}
+			} else if r.AssigneeName != "" {
+				t.Errorf("sin agente el nombre debe estar vacío: %q", r.AssigneeName)
+			}
+			if _, dup := out[k]; dup {
+				t.Errorf("grupo repetido: %+v", k)
+			}
+			out[k] = r.Count
+		}
+		return out
+	}
+	ag := e.agent.ID
+
+	acme := counts(models.TicketFilter{OrganizationID: &e.acme.ID})
+	want := map[key]int{
+		{ag, models.StatusInProgress}: 2, {ag, models.StatusOnHold}: 1, {ag, models.StatusResolved}: 1,
+		{0, models.StatusOpen}: 3, {0, models.StatusClosed}: 1,
+	}
+	if len(acme) != len(want) {
+		t.Errorf("Acme: %v", acme)
+	}
+	for k, n := range want {
+		if acme[k] != n {
+			t.Errorf("Acme %+v = %d, se esperaban %d", k, acme[k], n)
+		}
+	}
+
+	if all := counts(models.TicketFilter{}); all[key{0, models.StatusOpen}] != 4 {
+		t.Errorf("sin filtro de organización se suman las de todas: %v", all)
+	}
+
+	from, to := day(time.February, 1), day(time.February, 28)
+	feb := counts(models.TicketFilter{OrganizationID: &e.acme.ID, CreatedFrom: &from, CreatedTo: &to})
+	if len(feb) != 3 || feb[key{ag, models.StatusInProgress}] != 1 || feb[key{ag, models.StatusResolved}] != 1 || feb[key{0, models.StatusClosed}] != 1 {
+		t.Errorf("febrero: %v", feb)
+	}
+
+	// El ámbito de un cliente solo cuenta lo que creó él.
+	mine := counts(models.TicketFilter{CreatorID: &e.cust.ID})
+	if mine[key{ag, models.StatusOnHold}] != 0 || mine[key{ag, models.StatusInProgress}] != 2 {
+		t.Errorf("tickets del cliente: %v", mine)
+	}
+
+	if empty := counts(models.TicketFilter{Terms: []string{"no-existe"}}); len(empty) != 0 {
+		t.Errorf("sin coincidencias: %v", empty)
+	}
+	// Otros filtros del listado también se aplican.
+	if urgent := counts(models.TicketFilter{Priorities: []models.TicketPriority{models.PriorityUrgent}, OrganizationID: &e.acme.ID}); len(urgent) != 1 || urgent[key{ag, models.StatusInProgress}] != 1 {
+		t.Errorf("solo urgentes: %v", urgent)
+	}
+}

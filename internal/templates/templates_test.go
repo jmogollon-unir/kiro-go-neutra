@@ -521,3 +521,129 @@ func TestNavigationLinksToTicketsForEveryRole(t *testing.T) {
 		t.Error("un visitante no ve el enlace a Tickets")
 	}
 }
+
+// ---------- Exportación ----------
+
+func exportPage(p Page) Page {
+	p.Title = "Exportar"
+	if p.User == nil {
+		p.User = &models.User{ID: 1, Name: "U", Role: models.RoleAgent}
+	}
+	p = ticketsPage(p)
+	p.Title = "Exportar"
+	p.ExportFormats = []FormatOption{{"csv", "CSV (hoja de cálculo)"}, {"pdf", "PDF (resumen)"}, {"zip", "ZIP (CSV y PDF)"}}
+	if p.MaxExportRows == 0 {
+		p.MaxExportRows = 5000
+	}
+	if p.Form == nil {
+		p.Form = map[string]string{}
+	}
+	return p
+}
+
+func TestExportPageHasBothForms(t *testing.T) {
+	body := renderBody(t, "export", exportPage(Page{
+		Filters:        map[string]string{"q": "vpn", "category": "Red", "sort": "title", "dir": "asc"},
+		SelectedStatus: map[models.TicketStatus]bool{models.StatusClosed: true},
+		Form:           map[string]string{"format": "pdf", "filename": "mi-informe", "monthly_month": "2025-02", "monthly_format": "zip", "monthly_filename": "feb"},
+		Assignees:      []*models.User{{ID: 8, Name: "Ana"}},
+	}))
+	for _, want := range []string{
+		// formulario de tickets: mismos campos que el listado
+		`method="get" action="/app/export/tickets"`, `name="q"`, `value="vpn"`, `name="status" value="closed" checked`, `name="priority" value="low"`,
+		`name="category"`, `name="tag"`, `name="created_from"`, `name="created_to"`, `name="sort"`, `name="dir"`,
+		`<option value="8">Ana</option>`, `<option value="title" selected>`,
+		// formato y nombre
+		`<option value="csv">CSV (hoja de cálculo)</option>`, `<option value="pdf" selected>PDF (resumen)</option>`, `<option value="zip">ZIP (CSV y PDF)</option>`,
+		`name="filename"`, `value="mi-informe"`, "hasta 5000 por archivo", "Descargar",
+		// informe mensual
+		`method="get" action="/app/export/monthly"`, `type="month"`, `value="2025-02"`, `<option value="zip" selected>`, `value="feb"`, "Descargar informe",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("falta %q", want)
+		}
+	}
+	// Las descargas son de lectura: los dos formularios de exportación usan GET
+	// (el único POST de la página es el cierre de sesión de la cabecera).
+	if strings.Count(body, `method="get" action="/app/export/`) != 2 || strings.Count(body, `method="post"`) != 1 {
+		t.Error("los formularios de exportación deben enviarse por GET")
+	}
+}
+
+func TestExportPageShowsErrorsNextToTheirForm(t *testing.T) {
+	body := renderBody(t, "export", exportPage(Page{
+		FieldErrors: map[string]string{
+			"format": "error formato tickets", "filename": "error nombre tickets",
+			"monthly_month": "error mes", "monthly_format": "error formato informe", "monthly_filename": "error nombre informe",
+		},
+		Error: "error general",
+	}))
+	split := strings.Index(body, "Informe mensual</h2>")
+	if split < 0 {
+		t.Fatal("falta la sección del informe mensual")
+	}
+	tickets, monthly := body[:split], body[split:]
+	for _, want := range []string{"error formato tickets", "error nombre tickets", "error general"} {
+		if !strings.Contains(tickets, want) {
+			t.Errorf("falta %q en la sección de tickets", want)
+		}
+		if strings.Contains(monthly, "error formato tickets") || strings.Contains(monthly, "error nombre tickets") {
+			t.Error("los errores de tickets no deben aparecer en el informe")
+		}
+	}
+	for _, want := range []string{"error mes", "error formato informe", "error nombre informe"} {
+		if !strings.Contains(monthly, want) {
+			t.Errorf("falta %q en la sección del informe", want)
+		}
+		if strings.Contains(tickets, want) {
+			t.Errorf("%q no debe aparecer en la sección de tickets", want)
+		}
+	}
+}
+
+func TestExportPageEscapesUserInput(t *testing.T) {
+	evil := `"><script>alert(1)</script>`
+	body := renderBody(t, "export", exportPage(Page{
+		Error:       evil,
+		FieldErrors: map[string]string{"filename": evil, "monthly_month": evil},
+		Filters:     map[string]string{"q": evil, "category": evil, "tag": evil},
+		Form:        map[string]string{"filename": evil, "monthly_filename": evil, "monthly_month": evil},
+		Assignees:   []*models.User{{ID: 1, Name: evil}},
+	}))
+	if strings.Contains(body, "<script>alert") {
+		t.Errorf("el HTML no escapó la entrada del usuario:\n%s", body)
+	}
+}
+
+func TestTicketsPageLinksToTheExportWithTheCurrentSearch(t *testing.T) {
+	with := renderBody(t, "tickets", ticketsPage(Page{ExportURL: "/app/export?q=vpn&status=open"}))
+	if !strings.Contains(with, `href="/app/export?q=vpn&amp;status=open"`) || !strings.Contains(with, "Exportar estos resultados") {
+		t.Error("falta el enlace para exportar los resultados")
+	}
+	if strings.Contains(renderBody(t, "tickets", ticketsPage(Page{})), "Exportar estos resultados") {
+		t.Error("sin URL de exportación no debe mostrarse el enlace")
+	}
+}
+
+func TestNavigationLinksToExportForEveryRole(t *testing.T) {
+	for _, role := range []models.Role{models.RoleGlobalAdmin, models.RoleOrgAdmin, models.RoleAgent, models.RoleCustomer} {
+		body := renderBody(t, "home", Page{Title: "x", User: &models.User{ID: 1, Name: "U", Email: "u@x.test", Role: role}})
+		if !strings.Contains(body, `href="/app/export"`) {
+			t.Errorf("%s no ve el enlace a Exportar", role)
+		}
+	}
+	if strings.Contains(renderBody(t, "login", Page{Title: "x"}), `href="/app/export"`) {
+		t.Error("un visitante no ve el enlace a Exportar")
+	}
+}
+
+func TestFilterFieldsAreIdenticalInListAndExport(t *testing.T) {
+	p := ticketsPage(Page{Filters: map[string]string{}, Assignees: []*models.User{{ID: 8, Name: "Ana"}}})
+	list := renderBody(t, "tickets", p)
+	exp := renderBody(t, "export", exportPage(Page{Filters: map[string]string{}, Assignees: []*models.User{{ID: 8, Name: "Ana"}}}))
+	for _, field := range []string{`name="q"`, `name="status"`, `name="priority"`, `name="category"`, `name="tag"`, `name="assignee_id"`, `name="created_from"`, `name="created_to"`, `name="sort"`, `name="dir"`} {
+		if strings.Count(list, field) == 0 || strings.Count(list, field) != strings.Count(exp, field) {
+			t.Errorf("%s: %d veces en el listado y %d en la exportación", field, strings.Count(list, field), strings.Count(exp, field))
+		}
+	}
+}

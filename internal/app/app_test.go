@@ -295,14 +295,16 @@ func TestAPILoginErrorsDoNotRevealWhetherAccountExists(t *testing.T) {
 
 func TestAPITokenExpires(t *testing.T) {
 	cfg := testConfig()
-	cfg.TokenTTL = time.Second
+	// El vencimiento se guarda en segundos enteros, así que con 1 s de vigencia
+	// un token recién emitido podría ya haber caducado. Con 2 s no hay carrera.
+	cfg.TokenTTL = 2 * time.Second
 	a := newTestApp(t, cfg)
 	token := a.login("cliente@ticketflow.test", "Cliente-Demo-2024")
 
 	if status, _ := a.api("GET", "/api/v1/auth/me", token, nil); status != http.StatusOK {
 		t.Fatalf("el token recién emitido debe valer: estado %d", status)
 	}
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(2200 * time.Millisecond)
 	status, raw := a.api("GET", "/api/v1/auth/me", token, nil)
 	if status != http.StatusUnauthorized || decode(t, raw)["error"].(m)["code"] != "invalid_token" {
 		t.Errorf("token expirado: estado %d: %s", status, raw)

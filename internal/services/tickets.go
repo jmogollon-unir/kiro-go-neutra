@@ -33,6 +33,7 @@ type TicketStore interface {
 	FindByID(ctx context.Context, id int64) (*models.Ticket, error)
 	List(ctx context.Context, f models.TicketFilter) ([]*models.Ticket, int, error)
 	CountByStatus(ctx context.Context, f models.TicketFilter) (map[models.TicketStatus]int, error)
+	CountByAssigneeAndStatus(ctx context.Context, f models.TicketFilter) ([]models.AssigneeStatusCount, error)
 	Update(ctx context.Context, id int64, p models.TicketPatch, now time.Time) error
 	SetStatus(ctx context.Context, id int64, status models.TicketStatus, now time.Time) error
 	SetAssignee(ctx context.Context, id int64, assignee *int64, now time.Time) error

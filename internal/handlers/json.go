@@ -92,6 +92,8 @@ func writeServiceError(w http.ResponseWriter, log *slog.Logger, err error) {
 		writeError(w, http.StatusConflict, "self_modification", err.Error(), nil)
 	case errors.Is(err, services.ErrInvalidInvitation):
 		writeError(w, http.StatusBadRequest, "invalid_invitation", err.Error(), nil)
+	case errors.Is(err, services.ErrExportTooLarge):
+		writeError(w, http.StatusUnprocessableEntity, "export_too_large", err.Error(), nil)
 	case errors.Is(err, services.ErrOrganizationRequired):
 		writeError(w, http.StatusForbidden, "organization_required", err.Error(), nil)
 	case errors.Is(err, services.ErrMailFailed):
@@ -133,4 +135,21 @@ func pagination(w http.ResponseWriter, r *http.Request) (limit, offset int, ok b
 		*p.dst = n
 	}
 	return limit, offset, true
+}
+
+// writeQueryError responde 400 a los parámetros de búsqueda no válidos y
+// delega cualquier otro error en la traducción habitual.
+func writeQueryError(w http.ResponseWriter, log *slog.Logger, err error) {
+	var (
+		qe *queryError
+		ve *services.ValidationError
+	)
+	switch {
+	case errors.As(err, &qe):
+		writeError(w, http.StatusBadRequest, "invalid_query", "parámetro de búsqueda no válido", map[string]string{qe.Param: qe.Message})
+	case errors.As(err, &ve):
+		writeError(w, http.StatusBadRequest, "invalid_query", "parámetros de búsqueda no válidos", ve.Fields)
+	default:
+		writeServiceError(w, log, err)
+	}
 }

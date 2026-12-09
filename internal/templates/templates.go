@@ -22,7 +22,13 @@ var staticFiles embed.FS
 var pages = []string{
 	"login", "register", "forgot_password", "reset_password", "home",
 	"organizations", "users", "invite", "accept_invitation", "error",
-	"tickets", "ticket_form",
+	"tickets", "ticket_form", "export",
+}
+
+// FormatOption es un formato de exportación que se ofrece en el formulario.
+type FormatOption struct {
+	Value string
+	Label string
 }
 
 // StatusCount es el número de tickets de un estado, con el enlace al listado filtrado.
@@ -89,6 +95,11 @@ type Page struct {
 	PrevURL          string
 	NextURL          string
 
+	// Exportación.
+	ExportURL     string
+	ExportFormats []FormatOption
+	MaxExportRows int
+
 	// Paginación.
 	Total      int
 	Offset     int
@@ -107,7 +118,7 @@ type Renderer struct {
 func New() (*Renderer, error) {
 	r := &Renderer{pages: make(map[string]*template.Template, len(pages))}
 	for _, name := range pages {
-		t, err := template.ParseFS(pageFiles, "layout.html", name+".html")
+		t, err := template.ParseFS(pageFiles, "layout.html", "ticket_filters.html", name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("compilar plantilla %s: %w", name, err)
 		}

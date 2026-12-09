@@ -4,16 +4,20 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"ticketflow/internal/templates"
 )
 
 // Deps son las dependencias del router.
 type Deps struct {
-	Auth         AuthService
-	Orgs         OrganizationService
-	Members      MembershipService
-	Tickets      TicketService
+	Auth    AuthService
+	Orgs    OrganizationService
+	Members MembershipService
+	Tickets TicketService
+	Reports ReportService
+	// Now devuelve la hora actual. Por defecto time.Now.
+	Now          func() time.Time
 	Renderer     *templates.Renderer
 	Static       http.Handler
 	Logger       *slog.Logger
@@ -22,10 +26,13 @@ type Deps struct {
 
 // NewRouter registra las rutas de la API (/api/v1) y del panel web (/app).
 func NewRouter(d Deps) (http.Handler, error) {
-	if d.Auth == nil || d.Orgs == nil || d.Members == nil || d.Tickets == nil || d.Renderer == nil || d.Static == nil || d.Logger == nil {
+	if d.Auth == nil || d.Orgs == nil || d.Members == nil || d.Tickets == nil || d.Reports == nil || d.Renderer == nil || d.Static == nil || d.Logger == nil {
 		return nil, errors.New("faltan dependencias del router")
 	}
 
+	if d.Now == nil {
+		d.Now = time.Now
+	}
 	mux := http.NewServeMux()
 
 	// API REST JSON. Autenticación con token Bearer, no con cookies.
@@ -53,15 +60,21 @@ func NewRouter(d Deps) (http.Handler, error) {
 
 	// Tickets. Los permisos y el ámbito de cada rol los decide el servicio.
 	tk := &ticketAPI{tickets: d.Tickets, log: d.Logger}
+	rp := &reportAPI{reports: d.Reports, log: d.Logger, now: d.Now}
 	mux.Handle("POST /api/v1/tickets", authed(tk.create))
 	mux.Handle("GET /api/v1/tickets", authed(tk.list))
 	mux.Handle("GET /api/v1/tickets/stats", authed(tk.stats))
+	mux.Handle("GET /api/v1/tickets/export", authed(rp.exportTickets))
 	mux.Handle("GET /api/v1/tickets/{id}", authed(tk.get))
 	mux.Handle("PATCH /api/v1/tickets/{id}", authed(tk.update))
 	mux.Handle("PUT /api/v1/tickets/{id}/status", authed(tk.changeStatus))
 	mux.Handle("PUT /api/v1/tickets/{id}/assignee", authed(tk.assign))
 	mux.Handle("DELETE /api/v1/tickets/{id}/assignee", authed(tk.unassign))
 	mux.Handle("DELETE /api/v1/tickets/{id}", authed(tk.delete))
+
+	// Informes. Como las exportaciones, solo incluyen lo que el rol puede ver.
+	mux.Handle("GET /api/v1/reports/monthly", authed(rp.monthly))
+	mux.Handle("GET /api/v1/reports/monthly/export", authed(rp.exportMonthly))
 
 	// Panel web. Autenticación con cookie, por lo que las peticiones que
 	// modifican estado pasan por la protección contra peticiones entre orígenes.
@@ -104,6 +117,11 @@ func NewRouter(d Deps) (http.Handler, error) {
 	mux.Handle("POST /app/tickets/{id}/status", form(wt.changeStatus))
 	mux.Handle("POST /app/tickets/{id}/assignee", form(wt.assign))
 	mux.Handle("POST /app/tickets/{id}/delete", form(wt.delete))
+
+	wr := &webReports{webTickets: wt, reports: d.Reports, now: d.Now}
+	mux.HandleFunc("GET /app/export", wr.page)
+	mux.HandleFunc("GET /app/export/tickets", wr.downloadTickets)
+	mux.HandleFunc("GET /app/export/monthly", wr.downloadMonthly)
 
 	mux.HandleFunc("GET /app/invitations/accept", wa.acceptPage)
 	mux.Handle("POST /app/invitations/accept", form(wa.accept))

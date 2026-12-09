@@ -33,6 +33,8 @@ type App struct {
 	Members       *services.MembershipService
 	// Tickets es el servicio de tickets.
 	Tickets *services.TicketService
+	// Reports es el servicio de informes y exportaciones.
+	Reports *services.ReportService
 
 	db *sql.DB
 }
@@ -91,6 +93,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 
 	ticketSvc := services.NewTicketService(repositories.NewTicketRepository(db), userRepo, orgRepo, nil)
 
+	reportSvc := services.NewReportService(ticketSvc, cfg.ExportMaxRows)
+
 	if cfg.LoadFixtures {
 		if err := seed.Load(ctx, os.DirFS(cfg.FixturesDir), orgSvc, authSvc, ticketSvc); err != nil {
 			return nil, err
@@ -110,6 +114,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 		Orgs:         orgSvc,
 		Members:      memberSvc,
 		Tickets:      ticketSvc,
+		Reports:      reportSvc,
 		Renderer:     renderer,
 		Static:       static,
 		Logger:       logger,
@@ -120,7 +125,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 	}
 
 	ok = true
-	return &App{Handler: handler, Auth: authSvc, Organizations: orgSvc, Members: memberSvc, Tickets: ticketSvc, db: db}, nil
+	return &App{Handler: handler, Auth: authSvc, Organizations: orgSvc, Members: memberSvc, Tickets: ticketSvc, Reports: reportSvc, db: db}, nil
 }
 
 // Close libera la base de datos.

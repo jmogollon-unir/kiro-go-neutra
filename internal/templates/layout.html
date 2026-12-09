@@ -12,6 +12,7 @@
     {{if .User}}
     <nav>
       <a href="/app/tickets">Tickets</a>
+      <a href="/app/export">Exportar</a>
       {{if .User.IsGlobalAdmin}}<a href="/app/organizations">Organizaciones</a>{{end}}
       {{if .User.CanManageUsers}}<a href="/app/users">Usuarios</a>{{end}}
     </nav>
