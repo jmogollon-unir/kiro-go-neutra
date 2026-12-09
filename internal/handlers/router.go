@@ -11,6 +11,8 @@ import (
 // Deps son las dependencias del router.
 type Deps struct {
 	Auth         AuthService
+	Orgs         OrganizationService
+	Members      MembershipService
 	Renderer     *templates.Renderer
 	Static       http.Handler
 	Logger       *slog.Logger
@@ -19,7 +21,7 @@ type Deps struct {
 
 // NewRouter registra las rutas de la API (/api/v1) y del panel web (/app).
 func NewRouter(d Deps) (http.Handler, error) {
-	if d.Auth == nil || d.Renderer == nil || d.Static == nil || d.Logger == nil {
+	if d.Auth == nil || d.Orgs == nil || d.Members == nil || d.Renderer == nil || d.Static == nil || d.Logger == nil {
 		return nil, errors.New("faltan dependencias del router")
 	}
 
@@ -33,6 +35,20 @@ func NewRouter(d Deps) (http.Handler, error) {
 	mux.Handle("GET /api/v1/auth/me", api.requireAuth(http.HandlerFunc(api.me)))
 	mux.HandleFunc("POST /api/v1/auth/password/forgot", api.forgotPassword)
 	mux.HandleFunc("POST /api/v1/auth/password/reset", api.resetPassword)
+
+	// Organizaciones y usuarios. Los permisos los comprueban los servicios.
+	admin := &adminAPI{orgs: d.Orgs, members: d.Members, log: d.Logger}
+	authed := func(h http.HandlerFunc) http.Handler { return api.requireAuth(h) }
+	mux.Handle("POST /api/v1/organizations", authed(admin.createOrganization))
+	mux.Handle("GET /api/v1/organizations", authed(admin.listOrganizations))
+	mux.Handle("GET /api/v1/organizations/{orgID}", authed(admin.getOrganization))
+	mux.Handle("POST /api/v1/organizations/{orgID}/deactivate", authed(admin.deactivateOrganization))
+	mux.Handle("GET /api/v1/organizations/{orgID}/users", authed(admin.listUsers))
+	mux.Handle("POST /api/v1/organizations/{orgID}/invitations", authed(admin.invite))
+	mux.Handle("PUT /api/v1/organizations/{orgID}/users/{userID}/role", authed(admin.changeRole))
+	mux.Handle("POST /api/v1/organizations/{orgID}/users/{userID}/deactivate", authed(admin.setActive(false)))
+	mux.Handle("POST /api/v1/organizations/{orgID}/users/{userID}/reactivate", authed(admin.setActive(true)))
+	mux.HandleFunc("POST /api/v1/invitations/accept", admin.acceptInvitation)
 
 	// Panel web. Autenticación con cookie, por lo que las peticiones que
 	// modifican estado pasan por la protección contra peticiones entre orígenes.
@@ -54,6 +70,20 @@ func NewRouter(d Deps) (http.Handler, error) {
 	mux.Handle("POST /app/forgot-password", form(web.forgot))
 	mux.HandleFunc("GET /app/reset-password", web.resetPage)
 	mux.Handle("POST /app/reset-password", form(web.reset))
+
+	wa := &webAdmin{webAuth: web, orgs: d.Orgs, members: d.Members}
+	mux.HandleFunc("GET /app/users", wa.usersEntry)
+	mux.HandleFunc("GET /app/organizations", wa.organizationsPage)
+	mux.Handle("POST /app/organizations", form(wa.createOrganization))
+	mux.Handle("POST /app/organizations/{orgID}/deactivate", form(wa.deactivateOrganization))
+	mux.HandleFunc("GET /app/organizations/{orgID}/users", wa.usersPage)
+	mux.HandleFunc("GET /app/organizations/{orgID}/invite", wa.invitePage)
+	mux.Handle("POST /app/organizations/{orgID}/invite", form(wa.invite))
+	mux.Handle("POST /app/organizations/{orgID}/users/{userID}/role", form(wa.changeRole))
+	mux.Handle("POST /app/organizations/{orgID}/users/{userID}/deactivate", form(wa.deactivateUser))
+	mux.Handle("POST /app/organizations/{orgID}/users/{userID}/reactivate", form(wa.reactivateUser))
+	mux.HandleFunc("GET /app/invitations/accept", wa.acceptPage)
+	mux.Handle("POST /app/invitations/accept", form(wa.accept))
 
 	var h http.Handler = mux
 	h = withSecurityHeaders(h)

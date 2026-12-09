@@ -13,7 +13,7 @@ func TestOpenMemoryCreatesSchema(t *testing.T) {
 	}
 	defer db.Close()
 
-	for _, table := range []string{"users", "sessions", "password_resets"} {
+	for _, table := range []string{"users", "sessions", "password_resets", "organizations", "invitations"} {
 		var name string
 		err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name)
 		if err != nil {
@@ -55,7 +55,7 @@ func TestOpenMemoryDatabasesAreIndependent(t *testing.T) {
 	defer b.Close()
 
 	if _, err := a.ExecContext(ctx,
-		`INSERT INTO users (email, name, password_hash, role, created_at) VALUES ('a@x.test', 'A', 'h', 'agent', 0)`); err != nil {
+		`INSERT INTO users (email, name, password_hash, role, created_at) VALUES ('a@x.test', 'A', 'h', 'customer', 0)`); err != nil {
 		t.Fatal(err)
 	}
 	var n int

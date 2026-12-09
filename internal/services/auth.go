@@ -104,6 +104,10 @@ type CreateUserInput struct {
 	Name     string
 	Password string
 	Role     models.Role
+	// OrganizationID es la organización a la que pertenece. Debe ser nil para
+	// el administrador global y es obligatoria para el administrador de
+	// organización y el agente.
+	OrganizationID *int64
 }
 
 // LoginResult es el resultado de un inicio de sesión correcto.
@@ -136,8 +140,13 @@ func (s *AuthService) CreateUser(ctx context.Context, in CreateUserInput) (*mode
 	if !validPassword(in.Password) {
 		v.add("password", msgPasswordInvalid)
 	}
-	if !in.Role.Valid() {
+	switch {
+	case !in.Role.Valid():
 		v.add("role", "rol no válido")
+	case in.Role == models.RoleGlobalAdmin && in.OrganizationID != nil:
+		v.add("organization", "el administrador global no pertenece a ninguna organización")
+	case in.Role.RequiresOrganization() && in.OrganizationID == nil:
+		v.add("organization", "este rol requiere una organización")
 	}
 	if err := v.err(); err != nil {
 		return nil, err
@@ -148,11 +157,14 @@ func (s *AuthService) CreateUser(ctx context.Context, in CreateUserInput) (*mode
 		return nil, fmt.Errorf("calcular hash de contraseña: %w", err)
 	}
 	u := &models.User{
-		Email:        email,
-		Name:         name,
-		Role:         in.Role,
-		PasswordHash: hash,
-		CreatedAt:    s.opts.Now().UTC(),
+		Email:              email,
+		Name:               name,
+		Role:               in.Role,
+		OrganizationID:     in.OrganizationID,
+		Active:             true,
+		OrganizationActive: true,
+		PasswordHash:       hash,
+		CreatedAt:          s.opts.Now().UTC(),
 	}
 	if err := s.users.Create(ctx, u); err != nil {
 		if errors.Is(err, repositories.ErrEmailTaken) {
@@ -182,6 +194,10 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*Login
 	}
 	if !match {
 		return nil, ErrInvalidCredentials
+	}
+	// Solo quien conoce la contraseña llega a saber que la cuenta está desactivada.
+	if !user.CanSignIn() {
+		return nil, ErrAccountDisabled
 	}
 
 	token, err := security.NewToken()
@@ -243,6 +259,10 @@ func (s *AuthService) RequestPasswordReset(ctx context.Context, email string) er
 		}
 		return err
 	}
+	if !user.CanSignIn() {
+		// Misma respuesta que para una cuenta inexistente.
+		return nil
+	}
 
 	code, err := security.NewResetCode()
 	if err != nil {
@@ -300,6 +320,9 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, code, newPasswor
 			return ErrInvalidResetCode
 		}
 		return err
+	}
+	if !user.CanSignIn() {
+		return ErrInvalidResetCode
 	}
 	now := s.opts.Now().UTC()
 	reset, err := s.resets.FindActiveByUser(ctx, user.ID, now)

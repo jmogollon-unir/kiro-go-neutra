@@ -9,18 +9,42 @@
     "email": "orgadmin@ticketflow.test",
     "name": "Oscar Administrador de Organización",
     "password": "Org-Admin-2024",
-    "role": "org_admin"
+    "role": "org_admin",
+    "organization": "Acme Soporte"
   },
   {
     "email": "agente@ticketflow.test",
     "name": "Alicia Agente de Soporte",
     "password": "Agente-Soporte-2024",
-    "role": "agent"
+    "role": "agent",
+    "organization": "Acme Soporte"
   },
   {
     "email": "cliente@ticketflow.test",
     "name": "Carlos Cliente",
     "password": "Cliente-Demo-2024",
-    "role": "customer"
+    "role": "customer",
+    "organization": "Acme Soporte"
+  },
+  {
+    "email": "orgadmin.globex@ticketflow.test",
+    "name": "Olga Administradora de Globex",
+    "password": "Globex-Admin-2024",
+    "role": "org_admin",
+    "organization": "Globex Industrial"
+  },
+  {
+    "email": "agente.globex@ticketflow.test",
+    "name": "Andrés Agente de Globex",
+    "password": "Globex-Agente-2024",
+    "role": "agent",
+    "organization": "Globex Industrial"
+  },
+  {
+    "email": "cliente.globex@ticketflow.test",
+    "name": "Clara Cliente de Globex",
+    "password": "Globex-Cliente-2024",
+    "role": "customer",
+    "organization": "Globex Industrial"
   }
 ]

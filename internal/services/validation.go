@@ -57,4 +57,5 @@ const (
 	msgEmailInvalid    = "indica un correo electrónico válido"
 	msgNameInvalid     = "el nombre es obligatorio y admite hasta 100 caracteres sin saltos de línea"
 	msgPasswordInvalid = "la contraseña debe tener entre 8 y 128 caracteres"
+	msgRoleInvalid     = "el rol debe ser org_admin, agent o customer"
 )

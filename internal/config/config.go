@@ -3,7 +3,9 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -15,6 +17,11 @@ type Config struct {
 	TokenTTL time.Duration
 	// ResetCodeTTL es la vigencia de un código de recuperación de contraseña.
 	ResetCodeTTL time.Duration
+	// InvitationTTL es la vigencia del enlace de invitación a una organización.
+	InvitationTTL time.Duration
+	// BaseURL es la URL pública de la aplicación, sin barra final. Se usa para
+	// construir los enlaces que se envían por correo.
+	BaseURL string
 	// HashIterations es el número de iteraciones de PBKDF2 para las contraseñas.
 	HashIterations int
 	// FixturesDir es el directorio con los datos de prueba en JSON.
@@ -32,6 +39,8 @@ const (
 	DefaultAddr           = ":8080"
 	DefaultTokenTTL       = 24 * time.Hour
 	DefaultResetCodeTTL   = 15 * time.Minute
+	DefaultInvitationTTL  = 72 * time.Hour
+	DefaultBaseURL        = "http://localhost:8080"
 	DefaultHashIterations = 600_000
 	DefaultFixturesDir    = "fixtures"
 
@@ -45,6 +54,8 @@ func Defaults() Config {
 		Addr:           DefaultAddr,
 		TokenTTL:       DefaultTokenTTL,
 		ResetCodeTTL:   DefaultResetCodeTTL,
+		InvitationTTL:  DefaultInvitationTTL,
+		BaseURL:        DefaultBaseURL,
 		HashIterations: DefaultHashIterations,
 		FixturesDir:    DefaultFixturesDir,
 		LoadFixtures:   true,
@@ -69,6 +80,14 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.ResetCodeTTL, err = duration(getenv, "TICKETFLOW_RESET_CODE_TTL", cfg.ResetCodeTTL); err != nil {
 		return Config{}, err
+	}
+	if cfg.InvitationTTL, err = duration(getenv, "TICKETFLOW_INVITATION_TTL", cfg.InvitationTTL); err != nil {
+		return Config{}, err
+	}
+	if v := getenv("TICKETFLOW_BASE_URL"); v != "" {
+		if cfg.BaseURL, err = baseURL(v); err != nil {
+			return Config{}, err
+		}
 	}
 	if cfg.LoadFixtures, err = boolean(getenv, "TICKETFLOW_LOAD_FIXTURES", cfg.LoadFixtures); err != nil {
 		return Config{}, err
@@ -119,4 +138,14 @@ func boolean(getenv func(string) string, key string, def bool) (bool, error) {
 		return false, fmt.Errorf("%s: %q no es un booleano válido", key, v)
 	}
 	return b, nil
+}
+
+// baseURL valida la URL pública y le quita la barra final.
+func baseURL(v string) (string, error) {
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("TICKETFLOW_BASE_URL: %q debe ser una URL http(s) con host, sin credenciales, query ni fragmento", v)
+	}
+	return strings.TrimRight(v, "/"), nil
 }

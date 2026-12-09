@@ -19,9 +19,12 @@ var pageFiles embed.FS
 var staticFiles embed.FS
 
 // pages son las plantillas de página; cada una se combina con layout.html.
-var pages = []string{"login", "register", "forgot_password", "reset_password", "home"}
+var pages = []string{
+	"login", "register", "forgot_password", "reset_password", "home",
+	"organizations", "users", "invite", "accept_invitation", "error",
+}
 
-// Page son los datos comunes de todas las plantillas.
+// Page son los datos de todas las plantillas. Cada página usa solo los campos que le interesan.
 type Page struct {
 	Title string
 	// User es el usuario autenticado, si lo hay.
@@ -34,6 +37,26 @@ type Page struct {
 	FieldErrors map[string]string
 	// Form son los valores que el usuario escribió (nunca contraseñas ni códigos).
 	Form map[string]string
+
+	// Organization es la organización de la página de usuarios o de invitación.
+	Organization *models.Organization
+	// Organizations es el listado de organizaciones.
+	Organizations []*models.Organization
+	// Members es el listado de usuarios de una organización.
+	Members []*models.User
+	// Roles son los roles asignables dentro de una organización.
+	Roles []models.Role
+	// Invitation y Token se usan en la página de aceptación de invitaciones.
+	Invitation *models.InvitationInfo
+	Token      string
+
+	// Paginación.
+	Total      int
+	Offset     int
+	HasPrev    bool
+	HasNext    bool
+	PrevOffset int
+	NextOffset int
 }
 
 // Renderer compila las plantillas una vez y las ejecuta por nombre.

@@ -1,0 +1,27 @@
+{{define "content"}}
+{{if .Invitation}}
+<p>Te han invitado a unirte a <strong>{{.Invitation.OrganizationName}}</strong> como {{.Invitation.Role.Label}}.</p>
+<form method="post" action="/app/invitations/accept" novalidate>
+  <input type="hidden" name="token" value="{{.Token}}">
+
+  <label for="email">Correo electrónico</label>
+  <input id="email" type="email" value="{{.Invitation.Email}}" readonly>
+
+  <label for="name">Nombre</label>
+  <input id="name" name="name" type="text" autocomplete="name" required maxlength="100" value="{{index .Form "name"}}">
+  {{with index .FieldErrors "name"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="password">Contraseña (mínimo 8 caracteres)</label>
+  <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128">
+  {{with index .FieldErrors "password"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="password_confirm">Repite la contraseña</label>
+  <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required>
+  {{with index .FieldErrors "password_confirm"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <button type="submit">Aceptar invitación</button>
+</form>
+{{else}}
+<p class="links"><a href="/app/login">Ir al inicio de sesión</a></p>
+{{end}}
+{{end}}

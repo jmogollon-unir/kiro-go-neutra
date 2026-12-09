@@ -37,13 +37,17 @@ func (r *SessionRepository) Create(ctx context.Context, s *models.Session) error
 }
 
 // FindUserByTokenHash devuelve el usuario dueño de una sesión que no ha
-// expirado en el instante now. Devuelve ErrNotFound si no existe o ha expirado.
+// expirado en el instante now. Devuelve ErrNotFound si no existe, ha expirado,
+// o si la cuenta o su organización están desactivadas.
 func (r *SessionRepository) FindUserByTokenHash(ctx context.Context, tokenHash string, now time.Time) (*models.User, error) {
 	row := r.db.QueryRowContext(ctx,
-		`SELECT u.id, u.email, u.name, u.password_hash, u.role, u.created_at
+		`SELECT u.id, u.email, u.name, u.password_hash, u.role, u.organization_id,
+		        u.active, COALESCE(o.active, 1), u.created_at
 		   FROM sessions s
 		   JOIN users u ON u.id = s.user_id
-		  WHERE s.token_hash = ? AND s.expires_at > ?`,
+		   LEFT JOIN organizations o ON o.id = u.organization_id
+		  WHERE s.token_hash = ? AND s.expires_at > ?
+		    AND u.active = 1 AND COALESCE(o.active, 1) = 1`,
 		tokenHash, ts(now))
 	u, err := scanUser(row)
 	if errors.Is(err, sql.ErrNoRows) {

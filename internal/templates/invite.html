@@ -1,0 +1,18 @@
+{{define "content"}}
+<p>Enviaremos un enlace de un solo uso a <strong>{{.Organization.Name}}</strong> para que la persona invitada cree su cuenta.</p>
+{{$selected := index .Form "role"}}
+<form method="post" action="/app/organizations/{{.Organization.ID}}/invite" novalidate>
+  <label for="email">Correo electrónico</label>
+  <input id="email" name="email" type="email" required value="{{index .Form "email"}}">
+  {{with index .FieldErrors "email"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="role">Rol</label>
+  <select id="role" name="role">
+    {{range .Roles}}<option value="{{.}}"{{if eq (printf "%s" .) $selected}} selected{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  {{with index .FieldErrors "role"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <button type="submit">Enviar invitación</button>
+</form>
+<p class="links"><a href="/app/organizations/{{.Organization.ID}}/users">Volver a la lista de usuarios</a></p>
+{{end}}

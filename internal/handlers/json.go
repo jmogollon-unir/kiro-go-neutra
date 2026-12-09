@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"ticketflow/internal/services"
 )
@@ -77,8 +78,57 @@ func writeServiceError(w http.ResponseWriter, log *slog.Logger, err error) {
 		writeError(w, http.StatusUnauthorized, "invalid_token", err.Error(), nil)
 	case errors.Is(err, services.ErrInvalidResetCode):
 		writeError(w, http.StatusBadRequest, "invalid_reset_code", err.Error(), nil)
+	case errors.Is(err, services.ErrAccountDisabled):
+		writeError(w, http.StatusForbidden, "account_disabled", err.Error(), nil)
+	case errors.Is(err, services.ErrForbidden):
+		writeError(w, http.StatusForbidden, "forbidden", err.Error(), nil)
+	case errors.Is(err, services.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", err.Error(), nil)
+	case errors.Is(err, services.ErrOrganizationNameTaken):
+		writeError(w, http.StatusConflict, "organization_exists", err.Error(), nil)
+	case errors.Is(err, services.ErrOrganizationInactive):
+		writeError(w, http.StatusConflict, "organization_inactive", err.Error(), nil)
+	case errors.Is(err, services.ErrSelfModification):
+		writeError(w, http.StatusConflict, "self_modification", err.Error(), nil)
+	case errors.Is(err, services.ErrInvalidInvitation):
+		writeError(w, http.StatusBadRequest, "invalid_invitation", err.Error(), nil)
+	case errors.Is(err, services.ErrMailFailed):
+		writeError(w, http.StatusBadGateway, "mail_failed", err.Error(), nil)
 	default:
 		log.Error("error interno", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "error interno del servidor", nil)
 	}
+}
+
+// pathID lee un identificador numérico positivo de la ruta. Si no es válido
+// responde 404, igual que para un recurso inexistente.
+func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusNotFound, "not_found", services.ErrNotFound.Error(), nil)
+		return 0, false
+	}
+	return id, true
+}
+
+// pagination lee los parámetros limit y offset de la query. Si alguno no es un
+// entero no negativo responde 400.
+func pagination(w http.ResponseWriter, r *http.Request) (limit, offset int, ok bool) {
+	q := r.URL.Query()
+	for _, p := range []struct {
+		name string
+		dst  *int
+	}{{"limit", &limit}, {"offset", &offset}} {
+		v := q.Get(p.name)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "invalid_query", p.name+" debe ser un entero no negativo", nil)
+			return 0, 0, false
+		}
+		*p.dst = n
+	}
+	return limit, offset, true
 }

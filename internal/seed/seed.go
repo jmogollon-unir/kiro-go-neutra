@@ -12,9 +12,18 @@ import (
 	"ticketflow/internal/services"
 )
 
+// OrganizationCreator crea organizaciones. Lo implementa services.OrganizationService.
+type OrganizationCreator interface {
+	CreateOrganization(ctx context.Context, name string) (*models.Organization, error)
+}
+
 // UserCreator crea cuentas con un rol concreto. Lo implementa services.AuthService.
 type UserCreator interface {
 	CreateUser(ctx context.Context, in services.CreateUserInput) (*models.User, error)
+}
+
+type organizationFixture struct {
+	Name string `json:"name"`
 }
 
 type userFixture struct {
@@ -22,32 +31,71 @@ type userFixture struct {
 	Name     string      `json:"name"`
 	Password string      `json:"password"`
 	Role     models.Role `json:"role"`
+	// Organization es el nombre de una organización de organizations.json.
+	Organization string `json:"organization"`
 }
 
-// Load lee users.json de fsys y crea los usuarios. Rechaza campos desconocidos
-// y cualquier dato que no supere la validación normal del servicio.
-func Load(ctx context.Context, fsys fs.FS, users UserCreator) error {
-	if err := loadUsers(ctx, fsys, users); err != nil {
+// Load lee organizations.json y users.json de fsys y crea los datos. Rechaza
+// campos desconocidos y cualquier dato que no supere la validación normal de
+// los servicios. Las organizaciones se cargan antes que los usuarios.
+func Load(ctx context.Context, fsys fs.FS, orgs OrganizationCreator, users UserCreator) error {
+	orgIDs, err := loadOrganizations(ctx, fsys, orgs)
+	if err != nil {
+		return fmt.Errorf("cargar fixtures: %w", err)
+	}
+	if err := loadUsers(ctx, fsys, users, orgIDs); err != nil {
 		return fmt.Errorf("cargar fixtures: %w", err)
 	}
 	return nil
 }
 
-func loadUsers(ctx context.Context, fsys fs.FS, users UserCreator) error {
-	const file = "users.json"
+func decodeFile(fsys fs.FS, file string, dst any) error {
 	raw, err := fs.ReadFile(fsys, file)
 	if err != nil {
 		return fmt.Errorf("leer %s: %w", file, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	var items []userFixture
-	if err := dec.Decode(&items); err != nil {
+	if err := dec.Decode(dst); err != nil {
 		return fmt.Errorf("decodificar %s: %w", file, err)
 	}
+	return nil
+}
+
+func loadOrganizations(ctx context.Context, fsys fs.FS, orgs OrganizationCreator) (map[string]int64, error) {
+	const file = "organizations.json"
+	var items []organizationFixture
+	if err := decodeFile(fsys, file, &items); err != nil {
+		return nil, err
+	}
+	ids := make(map[string]int64, len(items))
 	for i, it := range items {
+		org, err := orgs.CreateOrganization(ctx, it.Name)
+		if err != nil {
+			return nil, fmt.Errorf("%s, elemento %d (%q): %w", file, i, it.Name, err)
+		}
+		ids[org.Name] = org.ID
+	}
+	return ids, nil
+}
+
+func loadUsers(ctx context.Context, fsys fs.FS, users UserCreator, orgIDs map[string]int64) error {
+	const file = "users.json"
+	var items []userFixture
+	if err := decodeFile(fsys, file, &items); err != nil {
+		return err
+	}
+	for i, it := range items {
+		var orgID *int64
+		if it.Organization != "" {
+			id, ok := orgIDs[it.Organization]
+			if !ok {
+				return fmt.Errorf("%s, elemento %d (%q): la organización %q no existe en organizations.json", file, i, it.Email, it.Organization)
+			}
+			orgID = &id
+		}
 		_, err := users.CreateUser(ctx, services.CreateUserInput{
-			Email: it.Email, Name: it.Name, Password: it.Password, Role: it.Role,
+			Email: it.Email, Name: it.Name, Password: it.Password, Role: it.Role, OrganizationID: orgID,
 		})
 		if err != nil {
 			return fmt.Errorf("%s, elemento %d (%q): %w", file, i, it.Email, err)

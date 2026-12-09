@@ -28,6 +28,9 @@ type App struct {
 	Handler http.Handler
 	// Auth es el servicio de autenticación.
 	Auth *services.AuthService
+	// Organizations y Members son los servicios de organizaciones y de usuarios.
+	Organizations *services.OrganizationService
+	Members       *services.MembershipService
 
 	db *sql.DB
 }
@@ -57,8 +60,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 	if err != nil {
 		return nil, err
 	}
+	userRepo := repositories.NewUserRepository(db)
+	orgRepo := repositories.NewOrganizationRepository(db)
 	authSvc, err := services.NewAuthService(
-		repositories.NewUserRepository(db),
+		userRepo,
 		repositories.NewSessionRepository(db),
 		repositories.NewPasswordResetRepository(db),
 		hasher, mail,
@@ -71,8 +76,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 		return nil, err
 	}
 
+	orgSvc := services.NewOrganizationService(orgRepo, nil)
+	memberSvc, err := services.NewMembershipService(userRepo, orgRepo, repositories.NewInvitationRepository(db), hasher, mail,
+		services.MembershipOptions{
+			BaseURL:       cfg.BaseURL,
+			InvitationTTL: cfg.InvitationTTL,
+			Logger:        logger,
+		})
+	if err != nil {
+		return nil, err
+	}
+
 	if cfg.LoadFixtures {
-		if err := seed.Load(ctx, os.DirFS(cfg.FixturesDir), authSvc); err != nil {
+		if err := seed.Load(ctx, os.DirFS(cfg.FixturesDir), orgSvc, authSvc); err != nil {
 			return nil, err
 		}
 	}
@@ -87,6 +103,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 	}
 	handler, err := handlers.NewRouter(handlers.Deps{
 		Auth:         authSvc,
+		Orgs:         orgSvc,
+		Members:      memberSvc,
 		Renderer:     renderer,
 		Static:       static,
 		Logger:       logger,
@@ -97,7 +115,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 	}
 
 	ok = true
-	return &App{Handler: handler, Auth: authSvc, db: db}, nil
+	return &App{Handler: handler, Auth: authSvc, Organizations: orgSvc, Members: memberSvc, db: db}, nil
 }
 
 // Close libera la base de datos.

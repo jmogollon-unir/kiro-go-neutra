@@ -19,6 +19,28 @@ var (
 	// ErrInvalidResetCode indica un código de recuperación incorrecto, usado,
 	// expirado o con los intentos agotados. No distingue entre estos casos.
 	ErrInvalidResetCode = errors.New("código de recuperación no válido o expirado")
+
+	// ErrAccountDisabled indica que la cuenta o su organización están
+	// desactivadas. Solo se informa tras verificar la contraseña.
+	ErrAccountDisabled = errors.New("la cuenta está desactivada")
+	// ErrForbidden indica que el rol del usuario no permite la operación.
+	ErrForbidden = errors.New("no tienes permiso para realizar esta operación")
+	// ErrNotFound indica que el recurso no existe o queda fuera del ámbito del
+	// usuario. No distingue ambos casos para no revelar recursos de otras organizaciones.
+	ErrNotFound = errors.New("recurso no encontrado")
+	// ErrOrganizationNameTaken indica que ya hay una organización con ese nombre.
+	ErrOrganizationNameTaken = errors.New("ya existe una organización con ese nombre")
+	// ErrOrganizationInactive indica que la operación no es posible porque la
+	// organización está desactivada.
+	ErrOrganizationInactive = errors.New("la organización está desactivada")
+	// ErrSelfModification indica que un usuario intentó cambiar el rol o el
+	// estado de su propia cuenta.
+	ErrSelfModification = errors.New("no puedes modificar tu propia cuenta")
+	// ErrInvalidInvitation indica una invitación inexistente, usada, expirada o
+	// de una organización desactivada. No distingue entre estos casos.
+	ErrInvalidInvitation = errors.New("la invitación no es válida o ha expirado")
+	// ErrMailFailed indica que no se pudo enviar el correo de invitación.
+	ErrMailFailed = errors.New("no se pudo enviar el correo")
 )
 
 // ValidationError agrupa los errores de validación por campo.

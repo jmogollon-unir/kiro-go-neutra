@@ -21,6 +21,8 @@ import (
 const (
 	testTokenTTL = time.Hour
 	testResetTTL = 15 * time.Minute
+
+	testInviteTTL = 72 * time.Hour
 )
 
 var codeRE = regexp.MustCompile(`[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}`)
@@ -44,6 +46,9 @@ func (c *fakeClock) Advance(d time.Duration) {
 
 type env struct {
 	svc      *AuthService
+	orgs     *OrganizationService
+	members  *MembershipService
+	orgRepo  *repositories.OrganizationRepository
 	mail     *mailer.MemoryMailer
 	clock    *fakeClock
 	sessions *repositories.SessionRepository
@@ -62,7 +67,9 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	orgRepo := repositories.NewOrganizationRepository(db)
 	e := &env{
+		orgRepo:  orgRepo,
 		mail:     mailer.NewMemoryMailer(),
 		clock:    &fakeClock{t: time.Date(2025, 3, 10, 12, 0, 0, 0, time.UTC)},
 		sessions: repositories.NewSessionRepository(db),
@@ -74,6 +81,17 @@ func newEnv(t *testing.T) *env {
 			ResetCodeTTL: testResetTTL,
 			Now:          e.clock.Now,
 			Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.orgs = NewOrganizationService(orgRepo, e.clock.Now)
+	e.members, err = NewMembershipService(e.users, orgRepo, repositories.NewInvitationRepository(db), hasher, e.mail,
+		MembershipOptions{
+			BaseURL:       "https://tickets.example.com",
+			InvitationTTL: testInviteTTL,
+			Now:           e.clock.Now,
+			Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		})
 	if err != nil {
 		t.Fatal(err)
@@ -210,10 +228,18 @@ func TestCreateUserRejectsInvalidRoleAndAcceptsAllRoles(t *testing.T) {
 	if fieldsOf(t, err)["role"] == "" {
 		t.Error("se esperaba un error de rol")
 	}
+	org, err := e.orgs.CreateOrganization(ctx, "Acme")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, role := range []models.Role{models.RoleGlobalAdmin, models.RoleOrgAdmin, models.RoleAgent, models.RoleCustomer} {
 		email := string(rune('a'+i)) + "@example.com"
-		u, err := e.svc.CreateUser(ctx, CreateUserInput{Email: email, Name: "X", Password: "contraseña1", Role: role})
-		if err != nil || u.Role != role {
+		in := CreateUserInput{Email: email, Name: "X", Password: "contraseña1", Role: role}
+		if role != models.RoleGlobalAdmin {
+			in.OrganizationID = &org.ID
+		}
+		u, err := e.svc.CreateUser(ctx, in)
+		if err != nil || u.Role != role || !u.Active {
 			t.Errorf("rol %s: (%+v, %v)", role, u, err)
 		}
 	}

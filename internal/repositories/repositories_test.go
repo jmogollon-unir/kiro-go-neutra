@@ -25,7 +25,10 @@ func newDB(t *testing.T) *sql.DB {
 
 func createUser(t *testing.T, repo *UserRepository, email string, role models.Role) *models.User {
 	t.Helper()
-	u := &models.User{Email: email, Name: "Usuario " + email, PasswordHash: "hash-" + email, Role: role, CreatedAt: t0}
+	u := &models.User{
+		Email: email, Name: "Usuario " + email, PasswordHash: "hash-" + email, Role: role, CreatedAt: t0,
+		Active: true, OrganizationActive: true,
+	}
 	if err := repo.Create(context.Background(), u); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +39,7 @@ func TestUserCreateAndFind(t *testing.T) {
 	ctx := context.Background()
 	repo := NewUserRepository(newDB(t))
 
-	u := createUser(t, repo, "ana@x.test", models.RoleAgent)
+	u := createUser(t, repo, "ana@x.test", models.RoleCustomer)
 	if u.ID == 0 {
 		t.Fatal("Create no rellenó el ID")
 	}
@@ -55,7 +58,7 @@ func TestUserCreateAndFind(t *testing.T) {
 	if *byID != *u {
 		t.Errorf("FindByID = %+v, want %+v", byID, u)
 	}
-	if !byID.CreatedAt.Equal(t0) || byID.Role != models.RoleAgent || byID.PasswordHash != "hash-ana@x.test" {
+	if !byID.CreatedAt.Equal(t0) || byID.Role != models.RoleCustomer || byID.PasswordHash != "hash-ana@x.test" {
 		t.Errorf("campos no conservados: %+v", byID)
 	}
 }
@@ -76,7 +79,7 @@ func TestUserDuplicateEmail(t *testing.T) {
 	repo := NewUserRepository(newDB(t))
 	createUser(t, repo, "ana@x.test", models.RoleCustomer)
 
-	dup := &models.User{Email: "ana@x.test", Name: "Otra", PasswordHash: "h", Role: models.RoleCustomer, CreatedAt: t0}
+	dup := &models.User{Email: "ana@x.test", Name: "Otra", PasswordHash: "h", Role: models.RoleCustomer, CreatedAt: t0, Active: true}
 	if err := repo.Create(ctx, dup); !errors.Is(err, ErrEmailTaken) {
 		t.Errorf("got %v, want ErrEmailTaken", err)
 	}
@@ -84,7 +87,7 @@ func TestUserDuplicateEmail(t *testing.T) {
 
 func TestUserInvalidRoleIsRejectedByDatabase(t *testing.T) {
 	repo := NewUserRepository(newDB(t))
-	u := &models.User{Email: "a@x.test", Name: "A", PasswordHash: "h", Role: "superuser", CreatedAt: t0}
+	u := &models.User{Email: "a@x.test", Name: "A", PasswordHash: "h", Role: "superuser", CreatedAt: t0, Active: true}
 	err := repo.Create(context.Background(), u)
 	if err == nil || errors.Is(err, ErrEmailTaken) {
 		t.Errorf("se esperaba un error de restricción de rol, got %v", err)

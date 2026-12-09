@@ -1,0 +1,40 @@
+{{define "content"}}
+<table>
+  <thead>
+    <tr><th>Nombre</th><th>Estado</th><th>Acciones</th></tr>
+  </thead>
+  <tbody>
+    {{range .Organizations}}
+    <tr>
+      <td>{{.Name}}</td>
+      <td>{{if .Active}}Activa{{else}}Desactivada{{end}}</td>
+      <td class="actions">
+        <a href="/app/organizations/{{.ID}}/users">Usuarios</a>
+        {{if .Active}}
+        <form method="post" action="/app/organizations/{{.ID}}/deactivate">
+          <button type="submit" class="danger">Desactivar</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="3">No hay organizaciones.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+
+{{if or .HasPrev .HasNext}}
+<p class="pager">
+  {{if .HasPrev}}<a href="/app/organizations?offset={{.PrevOffset}}">« Anterior</a>{{end}}
+  {{if .HasNext}}<a href="/app/organizations?offset={{.NextOffset}}">Siguiente »</a>{{end}}
+</p>
+{{end}}
+
+<h2>Nueva organización</h2>
+<form method="post" action="/app/organizations" novalidate>
+  <label for="name">Nombre</label>
+  <input id="name" name="name" type="text" required maxlength="100" value="{{index .Form "name"}}">
+  {{with index .FieldErrors "name"}}<span class="field-error">{{.}}</span>{{end}}
+  <button type="submit">Crear organización</button>
+</form>
+{{end}}

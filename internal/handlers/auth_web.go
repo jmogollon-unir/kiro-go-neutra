@@ -114,6 +114,8 @@ func (h *webAuth) loginPage(w http.ResponseWriter, r *http.Request) {
 		p.Notice = "Cuenta creada. Ya puedes iniciar sesión."
 	case q.Get("reset") == "1":
 		p.Notice = "Contraseña actualizada. Inicia sesión con la nueva contraseña."
+	case q.Get("accepted") == "1":
+		p.Notice = "Invitación aceptada. Inicia sesión con tu nueva cuenta."
 	}
 	h.render(w, http.StatusOK, "login", p)
 }
@@ -128,6 +130,14 @@ func (h *webAuth) login(w http.ResponseWriter, r *http.Request) {
 		h.render(w, http.StatusUnauthorized, "login", templates.Page{
 			Title: "Iniciar sesión",
 			Error: "Correo o contraseña incorrectos.",
+			Form:  map[string]string{"email": email},
+		})
+		return
+	}
+	if errors.Is(err, services.ErrAccountDisabled) {
+		h.render(w, http.StatusForbidden, "login", templates.Page{
+			Title: "Iniciar sesión",
+			Error: "Tu cuenta está desactivada. Contacta con el administrador de tu organización.",
 			Form:  map[string]string{"email": email},
 		})
 		return

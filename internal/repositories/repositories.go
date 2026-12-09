@@ -14,6 +14,8 @@ var (
 	ErrNotFound = errors.New("registro no encontrado")
 	// ErrEmailTaken indica que ya existe un usuario con ese correo.
 	ErrEmailTaken = errors.New("el correo ya está registrado")
+	// ErrNameTaken indica que ya existe una organización con ese nombre.
+	ErrNameTaken = errors.New("el nombre de la organización ya existe")
 )
 
 // ts convierte un instante a segundos Unix (UTC) para almacenarlo.

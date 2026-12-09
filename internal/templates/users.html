@@ -1,0 +1,55 @@
+{{define "content"}}
+{{if not .Organization.Active}}<p class="error">Esta organización está desactivada: sus usuarios no pueden iniciar sesión.</p>{{end}}
+<p><a href="/app/organizations/{{.Organization.ID}}/invite">Invitar a un usuario</a></p>
+{{$org := .Organization}}{{$me := .User}}{{$roles := .Roles}}
+<table>
+  <thead>
+    <tr><th>Nombre</th><th>Correo</th><th>Rol</th><th>Estado</th><th>Acciones</th></tr>
+  </thead>
+  <tbody>
+    {{range .Members}}
+    <tr>
+      <td>{{.Name}}{{if eq .ID $me.ID}} (tú){{end}}</td>
+      <td>{{.Email}}</td>
+      <td>
+        {{if eq .ID $me.ID}}
+          {{.Role.Label}}
+        {{else}}
+        {{$current := .Role}}
+        <form class="row" method="post" action="/app/organizations/{{$org.ID}}/users/{{.ID}}/role">
+          <select name="role" aria-label="Rol de {{.Name}}">
+            {{range $roles}}<option value="{{.}}"{{if eq . $current}} selected{{end}}>{{.Label}}</option>{{end}}
+          </select>
+          <button type="submit">Cambiar</button>
+        </form>
+        {{end}}
+      </td>
+      <td>{{if .Active}}Activo{{else}}Desactivado{{end}}</td>
+      <td class="actions">
+        {{if ne .ID $me.ID}}
+          {{if .Active}}
+          <form method="post" action="/app/organizations/{{$org.ID}}/users/{{.ID}}/deactivate">
+            <button type="submit" class="danger">Desactivar</button>
+          </form>
+          {{else}}
+          <form method="post" action="/app/organizations/{{$org.ID}}/users/{{.ID}}/reactivate">
+            <button type="submit">Reactivar</button>
+          </form>
+          {{end}}
+        {{end}}
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="5">Esta organización todavía no tiene usuarios.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+<p class="muted">{{.Total}} usuario(s) en total.</p>
+
+{{if or .HasPrev .HasNext}}
+<p class="pager">
+  {{if .HasPrev}}<a href="/app/organizations/{{.Organization.ID}}/users?offset={{.PrevOffset}}">« Anterior</a>{{end}}
+  {{if .HasNext}}<a href="/app/organizations/{{.Organization.ID}}/users?offset={{.NextOffset}}">Siguiente »</a>{{end}}
+</p>
+{{end}}
+{{end}}

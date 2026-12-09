@@ -16,3 +16,18 @@ form.inline { margin: 0; }
 .links { margin-top: 1.25rem; font-size: .9rem; }
 .profile dt { margin-top: .75rem; font-size: .8rem; font-weight: 600; text-transform: uppercase; color: #5b6875; }
 .profile dd { margin: 0; }
+.topbar nav { flex: 1; margin-left: 1.5rem; }
+.topbar nav a { color: #fff; margin-right: 1rem; font-size: .9rem; }
+.card.wide { max-width: 60rem; }
+h2 { margin-top: 2rem; font-size: 1.1rem; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { padding: .5rem; border-bottom: 1px solid #e2e6ea; text-align: left; vertical-align: middle; }
+th { font-size: .8rem; text-transform: uppercase; color: #5b6875; }
+td.actions { display: flex; gap: .75rem; align-items: center; }
+td.actions form, form.row { display: inline-flex; gap: .4rem; margin: 0; }
+td.actions button, form.row button { margin-top: 0; padding: .3rem .6rem; font-size: .85rem; }
+select { padding: .3rem; border: 1px solid #b8c2cc; border-radius: .25rem; font: inherit; }
+label + select { display: block; width: 100%; margin-top: .25rem; padding: .5rem; }
+button.danger { background: #8a1c1c; }
+.muted { color: #5b6875; font-size: .85rem; }
+.pager a { margin-right: 1rem; }
