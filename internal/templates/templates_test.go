@@ -647,3 +647,127 @@ func TestFilterFieldsAreIdenticalInListAndExport(t *testing.T) {
 		}
 	}
 }
+
+// ---------- Auditoría ----------
+
+func auditPage(p Page) Page {
+	p.Title = "Auditoría"
+	if p.User == nil {
+		p.User = &models.User{ID: 1, Name: "Ana", Role: models.RoleGlobalAdmin}
+	}
+	if p.Filters == nil {
+		p.Filters = map[string]string{"dir": "desc"}
+	}
+	p.AuditOptions = []Option{{Value: "ticket.*", Label: "Todas las de Tickets"}, {Value: "login", Label: "Inicio de sesión"}}
+	p.EntityTypes = models.EntityTypes
+	return p
+}
+
+func auditEvent() *models.AuditEvent {
+	actor, ent, org := int64(4), int64(31), int64(2)
+	return &models.AuditEvent{
+		ID: 9, CreatedAt: time.Date(2025, 3, 1, 10, 20, 30, 0, time.UTC), ActorID: &actor, ActorName: "Eva Agente", ActorEmail: "eva@x.test",
+		OrganizationID: &org, Action: models.ActionTicketAssign, EntityType: models.EntityTicket, EntityID: &ent,
+		Details: []byte(`{"assignee_id":7}`), IP: "10.0.0.7",
+	}
+}
+
+func TestAuditPageRowsAndFormatting(t *testing.T) {
+	body := renderBody(t, "audit", auditPage(Page{AuditEvents: []*models.AuditEvent{auditEvent()}, Total: 1, ShowOrganization: true}))
+	for _, want := range []string{
+		"01/03/2025 10:20:30", "Eva Agente", "eva@x.test", "#4", "ticket.assign", models.AuditActionLabel(models.ActionTicketAssign),
+		"ticket #31", "10.0.0.7", "<th>Org.</th>", "1 entrada(s) en total",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("falta %q en la página:\n%s", want, body)
+		}
+	}
+	if !strings.Contains(body, "assignee_id") || !strings.Contains(body, "<code>") {
+		t.Errorf("faltan los datos del cambio:\n%s", body)
+	}
+	if strings.Contains(body, "No hay entradas") || strings.Contains(body, "pager") {
+		t.Error("con resultados y una sola página no se muestran el aviso de vacío ni el paginador")
+	}
+}
+
+func TestAuditPageOrganizationColumnOnlyForGlobalAdmin(t *testing.T) {
+	ev := []*models.AuditEvent{auditEvent()}
+	if body := renderBody(t, "audit", auditPage(Page{AuditEvents: ev, ShowOrganization: false, User: &models.User{ID: 2, Name: "Olga", Role: models.RoleOrgAdmin}})); strings.Contains(body, "<th>Org.</th>") {
+		t.Error("el administrador de organización no ve la columna de organización")
+	}
+}
+
+func TestAuditPageSystemEventAndEmptyEntity(t *testing.T) {
+	ev := &models.AuditEvent{ID: 1, CreatedAt: time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC), Action: models.ActionLogin, Details: []byte(`{}`)}
+	body := renderBody(t, "audit", auditPage(Page{AuditEvents: []*models.AuditEvent{ev}, Total: 1}))
+	if !strings.Contains(body, "Sistema") || !strings.Contains(body, "02/01/2025 03:04:05") {
+		t.Errorf("evento sin usuario:\n%s", body)
+	}
+}
+
+func TestAuditPageEmpty(t *testing.T) {
+	body := renderBody(t, "audit", auditPage(Page{}))
+	if !strings.Contains(body, "No hay entradas que coincidan") || !strings.Contains(body, "0 entrada(s) en total") {
+		t.Errorf("estado vacío:\n%s", body)
+	}
+}
+
+func TestAuditPageEscapesEventContent(t *testing.T) {
+	evil := `<script>alert(1)</script>`
+	ev := auditEvent()
+	ev.ActorName, ev.ActorEmail, ev.IP = evil, evil, evil
+	ev.Details = []byte(`{"title":"` + evil + `"}`)
+	body := renderBody(t, "audit", auditPage(Page{
+		AuditEvents: []*models.AuditEvent{ev}, Total: 1, ShowOrganization: true,
+		Error: evil, Filters: map[string]string{"user_id": `"><script>x</script>`, "from": evil, "dir": "desc"},
+	}))
+	if strings.Contains(body, "<script>alert(1)") || strings.Contains(body, "<script>x</script>") {
+		t.Errorf("la página no escapa el contenido:\n%s", body)
+	}
+}
+
+func TestAuditPageFilterFormKeepsValues(t *testing.T) {
+	body := renderBody(t, "audit", auditPage(Page{Filters: map[string]string{
+		"action": "ticket.*", "user_id": "4", "entity_type": "ticket", "entity_id": "31", "from": "2025-03-01", "to": "2025-03-31", "dir": "asc",
+	}}))
+	for _, want := range []string{
+		`<option value="ticket.*" selected>`, `name="user_id" type="number" min="1" value="4"`, `<option value="ticket" selected>`,
+		`value="31"`, `value="2025-03-01"`, `value="2025-03-31"`, `<option value="asc" selected>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("falta %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `<option value="desc" selected>`) || strings.Contains(body, `<option value="login" selected>`) {
+		t.Error("solo debe quedar seleccionada la opción activa")
+	}
+	// El formulario es GET, para que la búsqueda se pueda enlazar, y no lleva campo CSRF ni cuerpo.
+	if !strings.Contains(body, `method="get" action="/app/audit"`) {
+		t.Errorf("el formulario debe ser GET a /app/audit:\n%s", body)
+	}
+}
+
+func TestAuditPagePager(t *testing.T) {
+	body := renderBody(t, "audit", auditPage(Page{Total: 120, PrevURL: "/app/audit?offset=0", NextURL: "/app/audit?offset=100"}))
+	if !strings.Contains(body, `href="/app/audit?offset=0"`) || !strings.Contains(body, `href="/app/audit?offset=100"`) {
+		t.Errorf("paginador:\n%s", body)
+	}
+	if body = renderBody(t, "audit", auditPage(Page{Total: 3, NextURL: "/app/audit?offset=50"})); strings.Contains(body, "Anterior") {
+		t.Error("sin PrevURL no hay enlace «Anterior»")
+	}
+}
+
+func TestNavigationLinksToAuditOnlyForAdmins(t *testing.T) {
+	has := func(role models.Role) bool {
+		return strings.Contains(renderBody(t, "home", Page{Title: "x", User: &models.User{ID: 1, Name: "U", Email: "u@x.test", Role: role}}), `href="/app/audit"`)
+	}
+	if !has(models.RoleGlobalAdmin) || !has(models.RoleOrgAdmin) {
+		t.Error("los administradores ven el enlace a Auditoría")
+	}
+	if has(models.RoleAgent) || has(models.RoleCustomer) {
+		t.Error("agentes y clientes no ven el enlace a Auditoría")
+	}
+	if strings.Contains(renderBody(t, "login", Page{Title: "x"}), `href="/app/audit"`) {
+		t.Error("un visitante no ve el enlace a Auditoría")
+	}
+}

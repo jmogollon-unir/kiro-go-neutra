@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -56,10 +57,33 @@ type TicketUserStore interface {
 //   - Cliente: ver solo los tickets que creó; crearlos, editarlos y pasarlos a
 //     "abierto" o "cerrado". No puede asignarlos ni eliminarlos.
 type TicketService struct {
-	tickets TicketStore
-	users   TicketUserStore
-	orgs    OrganizationStore
-	now     func() time.Time
+	tickets  TicketStore
+	users    TicketUserStore
+	orgs     OrganizationStore
+	now      func() time.Time
+	audit    Auditor
+	notifier TicketNotifier
+}
+
+// nopNotifier no avisa a nadie. Es el notificador por defecto de TicketService.
+type nopNotifier struct{}
+
+func (nopNotifier) TicketAssigned(context.Context, *models.User, *models.Ticket) {}
+func (nopNotifier) TicketStatusChanged(context.Context, *models.User, *models.Ticket, models.TicketStatus) {
+}
+
+// WithAudit hace que el servicio registre en la auditoría la creación y los
+// cambios de los tickets. Devuelve el propio servicio.
+func (s *TicketService) WithAudit(a Auditor) *TicketService {
+	s.audit = a
+	return s
+}
+
+// WithNotifier hace que el servicio avise por correo de las asignaciones y de
+// los cambios de estado. Devuelve el propio servicio.
+func (s *TicketService) WithNotifier(n TicketNotifier) *TicketService {
+	s.notifier = n
+	return s
 }
 
 // NewTicketService crea el servicio. Si now es nil usa time.Now.
@@ -67,7 +91,7 @@ func NewTicketService(tickets TicketStore, users TicketUserStore, orgs Organizat
 	if now == nil {
 		now = time.Now
 	}
-	return &TicketService{tickets: tickets, users: users, orgs: orgs, now: now}
+	return &TicketService{tickets: tickets, users: users, orgs: orgs, now: now, audit: nopAuditor{}, notifier: nopNotifier{}}
 }
 
 // ---------- Permisos ----------
@@ -243,7 +267,19 @@ func (s *TicketService) Create(ctx context.Context, actor *models.User, in Creat
 	if err := s.tickets.Create(ctx, t); err != nil {
 		return nil, err
 	}
-	return s.tickets.FindByID(ctx, t.ID)
+	created, err := s.tickets.FindByID(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: idPtr(created.OrganizationID), Action: models.ActionTicketCreate,
+		EntityType: models.EntityTicket, EntityID: idPtr(created.ID),
+		Details: map[string]any{
+			"title": clip(created.Title, 200), "priority": string(created.Priority),
+			"category": created.Category, "tags": created.Tags,
+		},
+	})
+	return created, nil
 }
 
 // creationOrganization decide en qué organización se crea el ticket.
@@ -501,7 +537,8 @@ type UpdateTicketInput struct {
 // Update modifica título, descripción, prioridad, categoría o etiquetas. Pueden
 // hacerlo el personal de la organización y el cliente que creó el ticket.
 func (s *TicketService) Update(ctx context.Context, actor *models.User, id int64, in UpdateTicketInput) (*models.Ticket, error) {
-	if _, err := s.visible(ctx, actor, id); err != nil {
+	before, err := s.visible(ctx, actor, id)
+	if err != nil {
 		return nil, err
 	}
 	v := validation{}
@@ -556,7 +593,41 @@ func (s *TicketService) Update(ctx context.Context, actor *models.User, id int64
 		}
 		return nil, err
 	}
-	return s.tickets.FindByID(ctx, id)
+	after, err := s.tickets.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if changes := ticketChanges(before, after); len(changes) > 0 {
+		s.audit.Record(ctx, AuditEntry{
+			Actor: actor, OrganizationID: idPtr(after.OrganizationID), Action: models.ActionTicketUpdate,
+			EntityType: models.EntityTicket, EntityID: idPtr(id), Details: map[string]any{"changes": changes},
+		})
+	}
+	return after, nil
+}
+
+// ticketChanges describe qué campos cambiaron entre dos versiones de un ticket,
+// con el valor anterior y el nuevo. Los textos largos se acortan, y de la
+// descripción solo se indica que cambió.
+func ticketChanges(before, after *models.Ticket) map[string]any {
+	changes := map[string]any{}
+	change := func(from, to any) map[string]any { return map[string]any{"from": from, "to": to} }
+	if before.Title != after.Title {
+		changes["title"] = change(clip(before.Title, 200), clip(after.Title, 200))
+	}
+	if before.Description != after.Description {
+		changes["description"] = map[string]any{"changed": true}
+	}
+	if before.Priority != after.Priority {
+		changes["priority"] = change(string(before.Priority), string(after.Priority))
+	}
+	if before.Category != after.Category {
+		changes["category"] = change(before.Category, after.Category)
+	}
+	if !slices.Equal(before.Tags, after.Tags) {
+		changes["tags"] = change(before.Tags, after.Tags)
+	}
+	return changes
 }
 
 // ChangeStatus cambia el estado. El personal puede pasar a cualquier estado.
@@ -581,7 +652,17 @@ func (s *TicketService) ChangeStatus(ctx context.Context, actor *models.User, id
 		}
 		return nil, err
 	}
-	return s.tickets.FindByID(ctx, id)
+	updated, err := s.tickets.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: idPtr(updated.OrganizationID), Action: models.ActionTicketStatus,
+		EntityType: models.EntityTicket, EntityID: idPtr(id),
+		Details: map[string]any{"from": string(t.Status), "to": string(status)},
+	})
+	s.notifier.TicketStatusChanged(ctx, actor, updated, t.Status)
+	return updated, nil
 }
 
 // Assign asigna el ticket a un agente de su organización. Solo el personal.
@@ -605,18 +686,44 @@ func (s *TicketService) Assign(ctx context.Context, actor *models.User, id, assi
 	if !assignable {
 		return nil, &ValidationError{Fields: map[string]string{"assignee_id": msgAssigneeInvalid}}
 	}
-	return s.setAssignee(ctx, id, &assignee.ID)
+	if t.AssigneeID != nil && *t.AssigneeID == assignee.ID {
+		return t, nil // ya estaba asignado a ese agente: no hay cambio que registrar ni avisar
+	}
+	updated, err := s.setAssignee(ctx, id, &assignee.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: idPtr(updated.OrganizationID), Action: models.ActionTicketAssign,
+		EntityType: models.EntityTicket, EntityID: idPtr(id),
+		Details: map[string]any{"from": t.AssigneeID, "to": assignee.ID, "to_name": assignee.Name},
+	})
+	s.notifier.TicketAssigned(ctx, actor, updated)
+	return updated, nil
 }
 
 // Unassign deja el ticket sin agente. Solo el personal.
 func (s *TicketService) Unassign(ctx context.Context, actor *models.User, id int64) (*models.Ticket, error) {
-	if _, err := s.visible(ctx, actor, id); err != nil {
+	t, err := s.visible(ctx, actor, id)
+	if err != nil {
 		return nil, err
 	}
 	if !isStaff(actor) {
 		return nil, ErrForbidden
 	}
-	return s.setAssignee(ctx, id, nil)
+	if t.AssigneeID == nil {
+		return t, nil // ya estaba sin agente
+	}
+	updated, err := s.setAssignee(ctx, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: idPtr(updated.OrganizationID), Action: models.ActionTicketUnassign,
+		EntityType: models.EntityTicket, EntityID: idPtr(id),
+		Details: map[string]any{"from": t.AssigneeID, "from_name": t.AssigneeName},
+	})
+	return updated, nil
 }
 
 func (s *TicketService) setAssignee(ctx context.Context, id int64, assignee *int64) (*models.Ticket, error) {
@@ -631,7 +738,8 @@ func (s *TicketService) setAssignee(ctx context.Context, id int64, assignee *int
 
 // Delete elimina el ticket. Solo el administrador de la organización y el global.
 func (s *TicketService) Delete(ctx context.Context, actor *models.User, id int64) error {
-	if _, err := s.visible(ctx, actor, id); err != nil {
+	t, err := s.visible(ctx, actor, id)
+	if err != nil {
 		return err
 	}
 	if actor.Role != models.RoleGlobalAdmin && actor.Role != models.RoleOrgAdmin {
@@ -643,6 +751,15 @@ func (s *TicketService) Delete(ctx context.Context, actor *models.User, id int64
 		}
 		return err
 	}
+	// El ticket ya no existe: la entrada guarda lo necesario para saber qué se borró.
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: idPtr(t.OrganizationID), Action: models.ActionTicketDelete,
+		EntityType: models.EntityTicket, EntityID: idPtr(id),
+		Details: map[string]any{
+			"title": clip(t.Title, 200), "status": string(t.Status), "priority": string(t.Priority),
+			"creator_id": t.CreatorID, "assignee_id": t.AssigneeID,
+		},
+	})
 	return nil
 }
 

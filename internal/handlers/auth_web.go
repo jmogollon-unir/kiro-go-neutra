@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"ticketflow/internal/models"
+	"ticketflow/internal/reqctx"
 	"ticketflow/internal/services"
 	"ticketflow/internal/templates"
 )
@@ -35,6 +36,7 @@ func (h *webAuth) currentUser(r *http.Request) (*models.User, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	reqctx.SetUser(r.Context(), user.ID)
 	return user, c.Value, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ticketflow/internal/models"
+	"ticketflow/internal/reqctx"
 	"ticketflow/internal/services"
 )
 
@@ -159,6 +160,7 @@ func (a *authAPI) requireAuth(next http.Handler) http.Handler {
 			writeServiceError(w, a.log, err)
 			return
 		}
+		reqctx.SetUser(r.Context(), user.ID)
 		ctx := context.WithValue(r.Context(), ctxUser, user)
 		ctx = context.WithValue(ctx, ctxToken, token)
 		next.ServeHTTP(w, r.WithContext(ctx))

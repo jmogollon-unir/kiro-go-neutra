@@ -16,6 +16,9 @@ type Deps struct {
 	Members MembershipService
 	Tickets TicketService
 	Reports ReportService
+	Audit   AuditService
+	// Notifications lista las notificaciones de cada usuario.
+	Notifications NotificationService
 	// Now devuelve la hora actual. Por defecto time.Now.
 	Now          func() time.Time
 	Renderer     *templates.Renderer
@@ -26,7 +29,7 @@ type Deps struct {
 
 // NewRouter registra las rutas de la API (/api/v1) y del panel web (/app).
 func NewRouter(d Deps) (http.Handler, error) {
-	if d.Auth == nil || d.Orgs == nil || d.Members == nil || d.Tickets == nil || d.Reports == nil || d.Renderer == nil || d.Static == nil || d.Logger == nil {
+	if d.Auth == nil || d.Orgs == nil || d.Members == nil || d.Tickets == nil || d.Reports == nil || d.Audit == nil || d.Notifications == nil || d.Renderer == nil || d.Static == nil || d.Logger == nil {
 		return nil, errors.New("faltan dependencias del router")
 	}
 
@@ -76,6 +79,11 @@ func NewRouter(d Deps) (http.Handler, error) {
 	mux.Handle("GET /api/v1/reports/monthly", authed(rp.monthly))
 	mux.Handle("GET /api/v1/reports/monthly/export", authed(rp.exportMonthly))
 
+	// Auditoría (solo administradores) y notificaciones (cada usuario las suyas).
+	au := &auditAPI{audit: d.Audit, notifications: d.Notifications, log: d.Logger}
+	mux.Handle("GET /api/v1/audit", authed(au.listAudit))
+	mux.Handle("GET /api/v1/notifications", authed(au.listNotifications))
+
 	// Panel web. Autenticación con cookie, por lo que las peticiones que
 	// modifican estado pasan por la protección contra peticiones entre orígenes.
 	web := &webAuth{auth: d.Auth, tpl: d.Renderer, log: d.Logger, cookieSecure: d.CookieSecure}
@@ -123,12 +131,19 @@ func NewRouter(d Deps) (http.Handler, error) {
 	mux.HandleFunc("GET /app/export/tickets", wr.downloadTickets)
 	mux.HandleFunc("GET /app/export/monthly", wr.downloadMonthly)
 
+	wau := &webAudit{webAuth: web, audit: d.Audit}
+	mux.HandleFunc("GET /app/audit", wau.page)
+
 	mux.HandleFunc("GET /app/invitations/accept", wa.acceptPage)
 	mux.Handle("POST /app/invitations/accept", form(wa.accept))
 
 	var h http.Handler = mux
+	// De dentro hacia fuera. withRecover queda dentro de withRequestInfo y
+	// withLogging para que el log del pánico lleve el request_id y la petición
+	// que falla también deje su línea de acceso (con estado 500).
 	h = withSecurityHeaders(h)
-	h = withLogging(d.Logger, h)
 	h = withRecover(d.Logger, h)
+	h = withLogging(d.Logger, h)
+	h = withRequestInfo(h)
 	return h, nil
 }

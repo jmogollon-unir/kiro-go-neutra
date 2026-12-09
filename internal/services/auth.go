@@ -10,6 +10,7 @@ import (
 	"ticketflow/internal/mailer"
 	"ticketflow/internal/models"
 	"ticketflow/internal/repositories"
+	"ticketflow/internal/reqctx"
 	"ticketflow/internal/security"
 )
 
@@ -62,6 +63,7 @@ type AuthService struct {
 	hasher   PasswordHasher
 	mail     mailer.Mailer
 	opts     AuthOptions
+	audit    Auditor
 	// dummyHash se verifica cuando el correo no existe, para que el inicio de
 	// sesión tarde lo mismo exista o no la cuenta.
 	dummyHash string
@@ -87,8 +89,25 @@ func NewAuthService(users UserStore, sessions SessionStore, resets ResetStore, h
 	}
 	return &AuthService{
 		users: users, sessions: sessions, resets: resets,
-		hasher: hasher, mail: mail, opts: opts, dummyHash: dummy,
+		hasher: hasher, mail: mail, opts: opts, audit: nopAuditor{}, dummyHash: dummy,
 	}, nil
+}
+
+// WithAudit hace que el servicio registre en la auditoría los registros, los
+// inicios y cierres de sesión y los cambios de contraseña. Devuelve el propio servicio.
+func (s *AuthService) WithAudit(a Auditor) *AuthService {
+	s.audit = a
+	return s
+}
+
+// warnLogin escribe en el log un inicio de sesión fallido. Nunca incluye el
+// correo escrito: con frecuencia es una contraseña pegada en el campo equivocado.
+func (s *AuthService) warnLogin(ctx context.Context, reason string, userID int64) {
+	attrs := []any{"reason", reason}
+	if userID != 0 {
+		attrs = append(attrs, "user_id", userID)
+	}
+	s.opts.Logger.Warn("inicio de sesión fallido", append(attrs, reqctx.Attrs(ctx)...)...)
 }
 
 // RegisterInput son los datos del registro de un cliente.
@@ -119,9 +138,14 @@ type LoginResult struct {
 
 // Register crea una cuenta de cliente. El rol no es configurable desde el registro.
 func (s *AuthService) Register(ctx context.Context, in RegisterInput) (*models.User, error) {
-	return s.CreateUser(ctx, CreateUserInput{
+	u, err := s.CreateUser(ctx, CreateUserInput{
 		Email: in.Email, Name: in.Name, Password: in.Password, Role: models.RoleCustomer,
 	})
+	if err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, AuditEntry{Actor: u, OrganizationID: u.OrganizationID, Action: models.ActionRegister})
+	return u, nil
 }
 
 // CreateUser valida los datos y crea una cuenta con el rol indicado. Los
@@ -186,6 +210,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*Login
 		}
 		// Se gasta el mismo tiempo que con una cuenta real.
 		_, _ = s.hasher.Verify(password, s.dummyHash)
+		s.warnLogin(ctx, "unknown_account", 0)
 		return nil, ErrInvalidCredentials
 	}
 	match, err := s.hasher.Verify(password, user.PasswordHash)
@@ -193,10 +218,12 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*Login
 		return nil, fmt.Errorf("verificar contraseña: %w", err)
 	}
 	if !match {
+		s.warnLogin(ctx, "wrong_password", user.ID)
 		return nil, ErrInvalidCredentials
 	}
 	// Solo quien conoce la contraseña llega a saber que la cuenta está desactivada.
 	if !user.CanSignIn() {
+		s.warnLogin(ctx, "account_disabled", user.ID)
 		return nil, ErrAccountDisabled
 	}
 
@@ -217,6 +244,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*Login
 	if _, err := s.sessions.DeleteExpired(ctx, now); err != nil {
 		s.opts.Logger.Warn("no se pudieron limpiar las sesiones expiradas", "error", err)
 	}
+	s.audit.Record(ctx, AuditEntry{Actor: user, OrganizationID: user.OrganizationID, Action: models.ActionLogin})
 	return &LoginResult{Token: token, ExpiresAt: session.ExpiresAt, User: user}, nil
 }
 
@@ -240,7 +268,20 @@ func (s *AuthService) Logout(ctx context.Context, token string) error {
 	if token == "" {
 		return nil
 	}
-	return s.sessions.DeleteByTokenHash(ctx, security.HashToken(token))
+	hash := security.HashToken(token)
+	// Se identifica al usuario antes de borrar la sesión, para poder auditarlo.
+	// Un token desconocido o caducado no deja entrada: no hay nadie a quien atribuirla.
+	user, err := s.sessions.FindUserByTokenHash(ctx, hash, s.opts.Now().UTC())
+	if err != nil && !errors.Is(err, repositories.ErrNotFound) {
+		return err
+	}
+	if err := s.sessions.DeleteByTokenHash(ctx, hash); err != nil {
+		return err
+	}
+	if user != nil {
+		s.audit.Record(ctx, AuditEntry{Actor: user, OrganizationID: user.OrganizationID, Action: models.ActionLogout})
+	}
+	return nil
 }
 
 // RequestPasswordReset genera un código de recuperación y lo envía por correo.
@@ -352,5 +393,10 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, code, newPasswor
 		}
 		return err
 	}
+	// Se revocaron todas las sesiones del usuario: es una acción de seguridad relevante.
+	s.audit.Record(ctx, AuditEntry{
+		Actor: user, OrganizationID: user.OrganizationID, Action: models.ActionPasswordReset,
+		Details: map[string]any{"sessions_revoked": true},
+	})
 	return nil
 }

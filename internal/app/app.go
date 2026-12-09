@@ -35,6 +35,9 @@ type App struct {
 	Tickets *services.TicketService
 	// Reports es el servicio de informes y exportaciones.
 	Reports *services.ReportService
+	// Audit es el servicio del registro de auditoría y Notifications el de las notificaciones.
+	Audit         *services.AuditService
+	Notifications *services.NotificationService
 
 	db *sql.DB
 }
@@ -66,6 +69,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 	}
 	userRepo := repositories.NewUserRepository(db)
 	orgRepo := repositories.NewOrganizationRepository(db)
+	auditSvc := services.NewAuditService(repositories.NewAuditRepository(db, cfg.AuditMaxEvents), nil, logger)
+	notifySvc := services.NewNotificationService(
+		repositories.NewNotificationRepository(db, cfg.NotificationsMax), userRepo, mail, cfg.BaseURL, nil, logger)
 	authSvc, err := services.NewAuthService(
 		userRepo,
 		repositories.NewSessionRepository(db),
@@ -80,7 +86,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 		return nil, err
 	}
 
-	orgSvc := services.NewOrganizationService(orgRepo, nil)
+	authSvc.WithAudit(auditSvc)
+
+	orgSvc := services.NewOrganizationService(orgRepo, nil).WithAudit(auditSvc)
 	memberSvc, err := services.NewMembershipService(userRepo, orgRepo, repositories.NewInvitationRepository(db), hasher, mail,
 		services.MembershipOptions{
 			BaseURL:       cfg.BaseURL,
@@ -91,9 +99,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 		return nil, err
 	}
 
-	ticketSvc := services.NewTicketService(repositories.NewTicketRepository(db), userRepo, orgRepo, nil)
+	memberSvc.WithAudit(auditSvc).WithNotifier(notifySvc)
 
-	reportSvc := services.NewReportService(ticketSvc, cfg.ExportMaxRows)
+	ticketSvc := services.NewTicketService(repositories.NewTicketRepository(db), userRepo, orgRepo, nil).
+		WithAudit(auditSvc).WithNotifier(notifySvc)
+
+	reportSvc := services.NewReportService(ticketSvc, cfg.ExportMaxRows).WithAudit(auditSvc)
 
 	if cfg.LoadFixtures {
 		if err := seed.Load(ctx, os.DirFS(cfg.FixturesDir), orgSvc, authSvc, ticketSvc); err != nil {
@@ -110,22 +121,24 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 		return nil, err
 	}
 	handler, err := handlers.NewRouter(handlers.Deps{
-		Auth:         authSvc,
-		Orgs:         orgSvc,
-		Members:      memberSvc,
-		Tickets:      ticketSvc,
-		Reports:      reportSvc,
-		Renderer:     renderer,
-		Static:       static,
-		Logger:       logger,
-		CookieSecure: cfg.CookieSecure,
+		Auth:          authSvc,
+		Orgs:          orgSvc,
+		Members:       memberSvc,
+		Tickets:       ticketSvc,
+		Reports:       reportSvc,
+		Audit:         auditSvc,
+		Notifications: notifySvc,
+		Renderer:      renderer,
+		Static:        static,
+		Logger:        logger,
+		CookieSecure:  cfg.CookieSecure,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("crear router: %w", err)
 	}
 
 	ok = true
-	return &App{Handler: handler, Auth: authSvc, Organizations: orgSvc, Members: memberSvc, Tickets: ticketSvc, Reports: reportSvc, db: db}, nil
+	return &App{Handler: handler, Auth: authSvc, Organizations: orgSvc, Members: memberSvc, Tickets: ticketSvc, Reports: reportSvc, Audit: auditSvc, Notifications: notifySvc, db: db}, nil
 }
 
 // Close libera la base de datos.

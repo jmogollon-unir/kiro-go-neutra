@@ -22,7 +22,13 @@ var staticFiles embed.FS
 var pages = []string{
 	"login", "register", "forgot_password", "reset_password", "home",
 	"organizations", "users", "invite", "accept_invitation", "error",
-	"tickets", "ticket_form", "export",
+	"tickets", "ticket_form", "export", "audit",
+}
+
+// Option es una opción de un desplegable.
+type Option struct {
+	Value string
+	Label string
 }
 
 // FormatOption es un formato de exportación que se ofrece en el formulario.
@@ -94,6 +100,11 @@ type Page struct {
 	ShowOrganization bool
 	PrevURL          string
 	NextURL          string
+
+	// Auditoría.
+	AuditEvents  []*models.AuditEvent
+	AuditOptions []Option
+	EntityTypes  []string
 
 	// Exportación.
 	ExportURL     string

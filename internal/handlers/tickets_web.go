@@ -69,17 +69,23 @@ func splitTags(s string) []string {
 	return tags
 }
 
-// ticketsURL construye una URL del listado a partir de los parámetros actuales.
-func ticketsURL(values url.Values, mutate func(url.Values)) string {
+// urlWith construye una URL de listado a partir de los parámetros actuales,
+// tras aplicarles mutate. La base es la ruta, por ejemplo "/app/tickets".
+func urlWith(base string, values url.Values, mutate func(url.Values)) string {
 	v := url.Values{}
 	for k, vals := range values {
 		v[k] = append([]string(nil), vals...)
 	}
 	mutate(v)
 	if len(v) == 0 {
-		return "/app/tickets"
+		return base
 	}
-	return "/app/tickets?" + v.Encode()
+	return base + "?" + v.Encode()
+}
+
+// ticketsURL es urlWith para el listado de tickets.
+func ticketsURL(values url.Values, mutate func(url.Values)) string {
+	return urlWith("/app/tickets", values, mutate)
 }
 
 // ---------- Lista ----------

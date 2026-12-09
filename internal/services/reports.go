@@ -18,6 +18,42 @@ const DefaultExportMaxRows = 5000
 type ReportService struct {
 	tickets *TicketService
 	maxRows int
+	audit   Auditor
+}
+
+// WithAudit hace que el servicio registre en la auditoría las exportaciones.
+// Devuelve el propio servicio.
+func (s *ReportService) WithAudit(a Auditor) *ReportService {
+	s.audit = a
+	return s
+}
+
+// ExportRecord describe una exportación ya generada, para dejarla en la auditoría.
+type ExportRecord struct {
+	// Kind es "tickets" o "monthly_report".
+	Kind   string
+	Format string
+	Rows   int
+	// Filters son los criterios de búsqueda con los que se generó.
+	Filters map[string]string
+}
+
+// RecordExport deja constancia de una exportación: quién la hizo, en qué
+// formato, cuántas filas y con qué criterios. Los criterios se acortan para que
+// no inflen el registro.
+func (s *ReportService) RecordExport(ctx context.Context, actor *models.User, r ExportRecord) {
+	action := models.ActionExportTickets
+	if r.Kind == "monthly_report" {
+		action = models.ActionExportMonthly
+	}
+	filters := make(map[string]string, len(r.Filters))
+	for k, v := range r.Filters {
+		filters[clip(k, 40)] = clip(v, 200)
+	}
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: actor.OrganizationID, Action: action,
+		Details: map[string]any{"format": r.Format, "rows": r.Rows, "filters": filters},
+	})
 }
 
 // NewReportService crea el servicio. Si maxRows no es positivo usa DefaultExportMaxRows.
@@ -25,7 +61,7 @@ func NewReportService(tickets *TicketService, maxRows int) *ReportService {
 	if maxRows <= 0 {
 		maxRows = DefaultExportMaxRows
 	}
-	return &ReportService{tickets: tickets, maxRows: maxRows}
+	return &ReportService{tickets: tickets, maxRows: maxRows, audit: nopAuditor{}}
 }
 
 // MaxRows es el máximo de tickets por exportación.

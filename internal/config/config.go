@@ -24,6 +24,14 @@ type Config struct {
 	BaseURL string
 	// ExportMaxRows es el máximo de tickets que admite una exportación.
 	ExportMaxRows int
+	// AuditMaxEvents es el número de entradas de auditoría que se conservan.
+	AuditMaxEvents int
+	// NotificationsMax es el número de notificaciones que se conservan.
+	NotificationsMax int
+	// LogFormat es el formato del log: json o text.
+	LogFormat string
+	// LogLevel es el nivel mínimo del log: debug, info, warn o error.
+	LogLevel string
 	// HashIterations es el número de iteraciones de PBKDF2 para las contraseñas.
 	HashIterations int
 	// FixturesDir es el directorio con los datos de prueba en JSON.
@@ -48,6 +56,15 @@ const (
 	// MaxExportMaxRows es el máximo aceptado al leer el entorno; una
 	// exportación se genera en memoria.
 	MaxExportMaxRows      = 100_000
+	DefaultAuditMaxEvents = 50_000
+	DefaultNotifications  = 50_000
+	DefaultLogFormat      = "json"
+	DefaultLogLevel       = "info"
+
+	// MaxRetention es el máximo aceptado para los límites de auditoría y
+	// notificaciones; se guardan en memoria.
+	MaxRetention = 1_000_000
+
 	DefaultHashIterations = 600_000
 	DefaultFixturesDir    = "fixtures"
 
@@ -58,15 +75,19 @@ const (
 // Defaults devuelve la configuración por defecto.
 func Defaults() Config {
 	return Config{
-		Addr:           DefaultAddr,
-		TokenTTL:       DefaultTokenTTL,
-		ResetCodeTTL:   DefaultResetCodeTTL,
-		InvitationTTL:  DefaultInvitationTTL,
-		BaseURL:        DefaultBaseURL,
-		ExportMaxRows:  DefaultExportMaxRows,
-		HashIterations: DefaultHashIterations,
-		FixturesDir:    DefaultFixturesDir,
-		LoadFixtures:   true,
+		Addr:             DefaultAddr,
+		TokenTTL:         DefaultTokenTTL,
+		ResetCodeTTL:     DefaultResetCodeTTL,
+		InvitationTTL:    DefaultInvitationTTL,
+		BaseURL:          DefaultBaseURL,
+		ExportMaxRows:    DefaultExportMaxRows,
+		AuditMaxEvents:   DefaultAuditMaxEvents,
+		NotificationsMax: DefaultNotifications,
+		LogFormat:        DefaultLogFormat,
+		LogLevel:         DefaultLogLevel,
+		HashIterations:   DefaultHashIterations,
+		FixturesDir:      DefaultFixturesDir,
+		LoadFixtures:     true,
 	}
 }
 
@@ -116,6 +137,42 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("TICKETFLOW_EXPORT_MAX_ROWS: debe estar entre 1 y %d", MaxExportMaxRows)
 		}
 		cfg.ExportMaxRows = n
+	}
+
+	for _, r := range []struct {
+		key string
+		dst *int
+	}{
+		{"TICKETFLOW_AUDIT_MAX_EVENTS", &cfg.AuditMaxEvents},
+		{"TICKETFLOW_NOTIFICATIONS_MAX", &cfg.NotificationsMax},
+	} {
+		v := getenv(r.key)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %q no es un entero", r.key, v)
+		}
+		if n < 1 || n > MaxRetention {
+			return Config{}, fmt.Errorf("%s: debe estar entre 1 y %d", r.key, MaxRetention)
+		}
+		*r.dst = n
+	}
+
+	if v := strings.ToLower(strings.TrimSpace(getenv("TICKETFLOW_LOG_FORMAT"))); v != "" {
+		if v != "json" && v != "text" {
+			return Config{}, fmt.Errorf("TICKETFLOW_LOG_FORMAT: %q no es válido (usa json o text)", v)
+		}
+		cfg.LogFormat = v
+	}
+	if v := strings.ToLower(strings.TrimSpace(getenv("TICKETFLOW_LOG_LEVEL"))); v != "" {
+		switch v {
+		case "debug", "info", "warn", "error":
+			cfg.LogLevel = v
+		default:
+			return Config{}, fmt.Errorf("TICKETFLOW_LOG_LEVEL: %q no es válido (usa debug, info, warn o error)", v)
+		}
 	}
 
 	if v := getenv("TICKETFLOW_PASSWORD_HASH_ITERATIONS"); v != "" {

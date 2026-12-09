@@ -11,6 +11,7 @@ API REST JSON bajo `/api/v1` y panel web renderizado en servidor bajo `/app`.
 | 2. Organizaciones, usuarios y roles | Completo |
 | 3. Gestión de tickets | Completo |
 | 4. Reportes y exportación | Completo |
+| 5. Auditoría, logs y notificaciones | Completo |
 
 ## Pila tecnológica y dependencias
 
@@ -33,7 +34,8 @@ Decisiones para no añadir más dependencias:
 | Hash de contraseñas | `crypto/pbkdf2` (Go 1.24+), PBKDF2-HMAC-SHA256, 600 000 iteraciones por defecto (recomendación de OWASP). Evita `golang.org/x/crypto/bcrypt`. |
 | Protección CSRF del panel | `http.CrossOriginProtection` (Go 1.25+), más cookie `SameSite=Lax`. |
 | Enrutado | `http.ServeMux` con métodos y comodines. |
-| Logging | `log/slog`. |
+| Logs estructurados | `log/slog` (JSON por defecto). Sin bibliotecas de logging. |
+| Auditoría y notificaciones | Tablas propias en la misma base de datos SQLite. Sin colas, ni brokers, ni servicios de correo. |
 | Listados paginados | Tipo genérico `models.Page[T]`. |
 | Búsqueda de texto | `LIKE` parametrizado sobre una columna en minúsculas (sin FTS ni dependencias). |
 | CSV | `encoding/csv`. |
@@ -46,12 +48,14 @@ cmd/ticketflow/            Punto de entrada: configuración, servidor y apagado 
 internal/
   config/                  Variables de entorno -> Config
   database/                Apertura de SQLite en memoria y migraciones (migrations/*.sql)
-  models/                  Entidades: User, Role, Organization, Invitation, Ticket, Session, PasswordReset
+  models/                  Entidades: User, Role, Organization, Invitation, Ticket, Session, PasswordReset, AuditEvent, Notification
   repositories/            Acceso a datos con database/sql
-  services/                Lógica de negocio y autorización (AuthService, OrganizationService, MembershipService, TicketService, ReportService)
+  services/                Lógica de negocio y autorización (AuthService, OrganizationService, MembershipService, TicketService, ReportService, AuditService, NotificationService)
   handlers/                API JSON (/api/v1), panel web (/app), middleware y router
   templates/               Plantillas html/template y CSS embebidos
-  mailer/                  Interfaz Mailer y MemoryMailer
+  mailer/                  Interfaz Mailer y MemoryMailer (con límite opcional de mensajes)
+  logging/                 Logger estructurado (JSON o texto) y niveles
+  reqctx/                  Datos de la petición en el contexto: X-Request-ID, IP y usuario
   security/                Hash de contraseñas, tokens y códigos
   export/                  Generación de CSV, PDF y ZIP, y validación del nombre de archivo
   seed/                    Carga de fixtures/*.json
@@ -64,13 +68,47 @@ Dependencias entre capas: `handlers -> services -> repositories -> database`. Lo
 
 **Los permisos se comprueban en los servicios, no en los handlers.** Cada operación de gestión recibe el usuario que actúa (`actor`) y decide si puede hacerla, así que la API y el panel comparten las mismas reglas y los módulos siguientes no pueden saltárselas por error.
 
-## Ejecución
+## Instalación y ejecución
+
+**Requisitos:** Go 1.27.5 (la versión que fija `go.mod`) y acceso a la red la primera vez, para descargar las dos dependencias. No hace falta CGO, un compilador de C, una base de datos ni ningún otro servicio.
 
 ```sh
-go run ./cmd/ticketflow            # escucha en :8080
-go test ./...                      # todas las pruebas
-go test -race ./...                # con el detector de carreras
+git clone <url-del-repositorio> ticketflow && cd ticketflow
+go mod download                    # descarga las dependencias (solo la primera vez)
+go build -o ticketflow ./cmd/ticketflow
+./ticketflow                       # escucha en :8080
 ```
+
+También se puede arrancar sin compilar con `go run ./cmd/ticketflow`.
+
+- **Ejecútalo desde la raíz del repositorio**: los datos de prueba se leen de `fixtures/` (ruta relativa). Desde otra carpeta, indica `TICKETFLOW_FIXTURES_DIR=/ruta/a/fixtures`.
+- La base de datos se crea en memoria al arrancar y se carga con los fixtures. No hay que crear ni migrar nada.
+- Abre <http://localhost:8080/app> y entra con un usuario de la tabla de [datos de prueba](#datos-de-prueba-fixtures), por ejemplo `admin@ticketflow.test` / `Admin-Global-2024`.
+- Los correos (invitaciones, recuperación de contraseña) no salen: se guardan en memoria. Para verlos mientras pruebas a mano, arranca con `TICKETFLOW_LOG_MAILS=true` y copia el enlace o el código del log.
+- Se detiene con `Ctrl+C`; el servidor termina las peticiones en curso antes de salir.
+
+```sh
+# Ejemplo: iniciar sesión por la API y consultar los tickets
+TOKEN=$(curl -s -X POST localhost:8080/api/v1/auth/login \
+  -d '{"email":"admin@ticketflow.test","password":"Admin-Global-2024"}' | jq -r .access_token)   # requiere jq
+curl -s "localhost:8080/api/v1/tickets?limit=3" -H "Authorization: Bearer $TOKEN"
+```
+
+### Ejecución de las pruebas
+
+```sh
+go build ./...                     # comprueba que todo compila
+go vet ./...                       # análisis estático
+go test ./...                      # todas las pruebas
+go test -race -count=1 ./...       # con el detector de carreras y sin caché de resultados
+go test ./internal/services        # un solo paquete
+go test -run TestAudit -v ./internal/app   # pruebas cuyo nombre empieza por TestAudit, con detalle
+```
+
+- Las pruebas no necesitan red, servidor arrancado ni configuración: cada una crea su propia base de datos SQLite en memoria y, las de extremo a extremo, un servidor HTTP de prueba en un puerto libre con los fixtures reales.
+- Duran menos de un minuto en total (`internal/app` y `internal/services` son las más largas, unos 30 s y 15 s con `-race`).
+- `-race` necesita que CGO esté disponible en algunas plataformas (en Linux, un compilador de C). La aplicación no lo necesita; si tu entorno no lo tiene, usa `go test ./...`.
+- Antes de entregar un cambio: `gofmt -l .` no debe listar ningún archivo, y `go vet ./...` y `go test -race -count=1 ./...` deben pasar.
 
 ### Variables de entorno
 
@@ -87,8 +125,12 @@ go test -race ./...                # con el detector de carreras
 | `TICKETFLOW_LOAD_FIXTURES` | `true` | Si es `false`, la base de datos arranca vacía. |
 | `TICKETFLOW_COOKIE_SECURE` | `false` | Marca la cookie del panel como `Secure`. Actívalo detrás de HTTPS. |
 | `TICKETFLOW_LOG_MAILS` | `false` | Escribe los correos (incluidos los códigos y enlaces) en el log. Solo para desarrollo. |
+| `TICKETFLOW_LOG_FORMAT` | `json` | Formato del log de la aplicación: `json` (un objeto por línea) o `text` (`clave=valor`). |
+| `TICKETFLOW_LOG_LEVEL` | `info` | Nivel mínimo: `debug`, `info`, `warn` o `error`. |
+| `TICKETFLOW_AUDIT_MAX_EVENTS` | `50000` | Entradas de auditoría que se conservan (de 1 a 1 000 000). Al superarlo se borran las más antiguas. |
+| `TICKETFLOW_NOTIFICATIONS_MAX` | `50000` | Notificaciones que se conservan (de 1 a 1 000 000). Al superarlo se borran las más antiguas. |
 
-La base de datos vive en la memoria del proceso: al reiniciar se pierden todos los datos y se vuelven a cargar los fixtures.
+La base de datos vive en la memoria del proceso: al reiniciar se pierden todos los datos, **también la auditoría y las notificaciones**, y se vuelven a cargar los fixtures. Los logs, que van a la salida de error, son el único registro que sobrevive si se recogen fuera del proceso.
 
 ### Datos de prueba (`fixtures/`)
 
@@ -123,6 +165,68 @@ Códigos de error de autorización:
 
 - `403 forbidden`: el rol no permite la operación (agente, cliente, o administrador de organización en endpoints de organizaciones).
 - `404 not_found`: el recurso no existe **o queda fuera del ámbito del usuario**. Un administrador de organización que pide otra organización, o un usuario de otra, recibe lo mismo que si no existiera, para no revelar qué hay en otras organizaciones.
+
+## Lista de endpoints
+
+Resumen de todas las rutas. El detalle de cada grupo (parámetros, errores y ejemplos) está en las secciones siguientes. «Token» es el encabezado `Authorization: Bearer <token>` que devuelve el inicio de sesión. «Sesión» es la cookie del panel. Dentro de cada ruta, los permisos por rol los decide el servicio.
+
+### API REST (`/api/v1`)
+
+| Método y ruta | Acceso | Descripción |
+|---|---|---|
+| `POST /api/v1/auth/register` | público | Registra un cliente sin organización (módulo 1). |
+| `POST /api/v1/auth/login` | público | Inicia sesión y devuelve el token. |
+| `POST /api/v1/auth/logout` | token | Cierra la sesión (revoca el token). |
+| `GET /api/v1/auth/me` | token | Datos del usuario autenticado. |
+| `POST /api/v1/auth/password/forgot` | público | Envía un código de recuperación por correo. |
+| `POST /api/v1/auth/password/reset` | público | Cambia la contraseña con el código. |
+| `POST /api/v1/organizations` | administrador global | Crea una organización (módulo 2). |
+| `GET /api/v1/organizations` | administrador global | Lista las organizaciones. |
+| `GET /api/v1/organizations/{orgID}` | administrador global | Consulta una organización. |
+| `POST /api/v1/organizations/{orgID}/deactivate` | administrador global | Desactiva una organización. |
+| `GET /api/v1/organizations/{orgID}/users` | administradores | Lista los usuarios de una organización. |
+| `POST /api/v1/organizations/{orgID}/invitations` | administradores | Invita a un usuario por correo. |
+| `PUT /api/v1/organizations/{orgID}/users/{userID}/role` | administradores | Cambia el rol de un usuario. |
+| `POST /api/v1/organizations/{orgID}/users/{userID}/deactivate` | administradores | Desactiva a un usuario. |
+| `POST /api/v1/organizations/{orgID}/users/{userID}/reactivate` | administradores | Reactiva a un usuario. |
+| `POST /api/v1/invitations/accept` | público (con el token del enlace) | Acepta una invitación y crea la cuenta. |
+| `POST /api/v1/tickets` | token | Crea un ticket (módulo 3). |
+| `GET /api/v1/tickets` | token | Lista, busca, filtra, ordena y pagina. |
+| `GET /api/v1/tickets/stats` | token | Recuento por estado. |
+| `GET /api/v1/tickets/{id}` | token | Consulta un ticket. |
+| `PATCH /api/v1/tickets/{id}` | token | Edita campos del ticket. |
+| `PUT /api/v1/tickets/{id}/status` | token | Cambia el estado. |
+| `PUT /api/v1/tickets/{id}/assignee` | personal | Asigna un agente. |
+| `DELETE /api/v1/tickets/{id}/assignee` | personal | Quita el agente. |
+| `DELETE /api/v1/tickets/{id}` | administradores | Elimina el ticket. |
+| `GET /api/v1/tickets/export` | token | Exporta tickets en CSV, PDF o ZIP (módulo 4). |
+| `GET /api/v1/reports/monthly` | token | Informe mensual por agente, en JSON. |
+| `GET /api/v1/reports/monthly/export` | token | Exporta el informe mensual. |
+| `GET /api/v1/audit` | administradores | Consulta la auditoría (módulo 5). |
+| `GET /api/v1/notifications` | token | Notificaciones del propio usuario. |
+
+### Panel web (`/app`)
+
+| Método y ruta | Acceso | Descripción |
+|---|---|---|
+| `GET /` | público | Redirige a `/app`. |
+| `GET /app` | sesión | Datos de la cuenta. Sin sesión redirige a `/app/login`. |
+| `GET /app/static/...` | público | CSS embebido. |
+| `GET, POST /app/login`, `/app/register`, `/app/forgot-password`, `/app/reset-password` | público | Acceso y recuperación. |
+| `POST /app/logout` | sesión | Cierra la sesión. |
+| `GET, POST /app/invitations/accept` | público (con el token del enlace) | Aceptar una invitación. |
+| `GET /app/users` | administradores | Lleva a la lista de usuarios (o de organizaciones, si es el global). |
+| `GET, POST /app/organizations` | administrador global | Lista y alta de organizaciones. |
+| `POST /app/organizations/{orgID}/deactivate` | administrador global | Desactiva una organización. |
+| `GET /app/organizations/{orgID}/users` | administradores | Lista de usuarios. |
+| `GET, POST /app/organizations/{orgID}/invite` | administradores | Formulario de invitación. |
+| `POST /app/organizations/{orgID}/users/{userID}/role`, `/deactivate`, `/reactivate` | administradores | Acciones sobre un usuario. |
+| `GET /app/tickets`, `GET /app/tickets/new`, `POST /app/tickets` | sesión | Lista, formulario y alta de tickets. |
+| `GET, POST /app/tickets/{id}` | sesión | Edición de un ticket. |
+| `POST /app/tickets/{id}/status`, `/assignee`, `/delete` | sesión | Estado, agente y eliminación. |
+| `GET /app/export` | sesión | Formularios de exportación. |
+| `GET /app/export/tickets`, `GET /app/export/monthly` | sesión | Descargan el archivo. |
+| `GET /app/audit` | administradores | Página de auditoría. |
 
 ## API REST
 
@@ -186,7 +290,7 @@ Ejemplo de invitación y aceptación:
 
 ```sh
 TOKEN=$(curl -s -X POST localhost:8080/api/v1/auth/login \
-  -d '{"email":"orgadmin@ticketflow.test","password":"Org-Admin-2024"}' | jq -r .access_token)
+  -d '{"email":"orgadmin@ticketflow.test","password":"Org-Admin-2024"}' | jq -r .access_token)   # requiere jq
 
 curl -s -X POST localhost:8080/api/v1/organizations/1/invitations \
   -H "Authorization: Bearer $TOKEN" -d '{"email":"nuevo@example.com","role":"agent"}'
@@ -349,8 +453,105 @@ La lista de tickets tiene un enlace «Exportar estos resultados» que abre la p�
 - **Nombre de archivo y cabecera.** Además de validar el nombre, `Content-Disposition` lo vuelve a sanear y lo envía en dos formas: un nombre ASCII de respaldo y el nombre completo codificado según RFC 5987. Así un nombre con acentos funciona y ninguna entrada puede inyectar cabeceras ni proponer una ruta. En el ZIP, las entradas no pueden llevar rutas (no hay «zip slip»).
 - **Límite de tamaño.** Una exportación se genera en memoria, así que se limita a `TICKETFLOW_EXPORT_MAX_ROWS` tickets (5000 por defecto). Si la búsqueda tiene más, se responde `422 export_too_large` pidiendo que se acote, en lugar de truncar el resultado en silencio. El límite cuenta lo que ve cada usuario.
 - **Mismo código de búsqueda.** La exportación llama a la misma construcción de filtros y de ámbito que el listado, así que no puede devolver más de lo que el listado devolvería. Hay pruebas que comparan, para una treintena de búsquedas, que el CSV contiene los mismos tickets y en el mismo orden que el listado.
-- **Registro.** Cada exportación deja una línea (`usuario`, tipo, formato, número de filas y bytes). No se registran la búsqueda, el nombre elegido ni el contenido.
+- **Registro.** Cada exportación deja una línea en el log (`usuario`, tipo, formato, número de filas y bytes) sin la búsqueda, el nombre elegido ni el contenido, y una entrada en la auditoría con el formato, las filas y los criterios de búsqueda (sin el nombre del archivo).
 - **Respuestas.** Las descargas llevan `Content-Length`, `X-Content-Type-Options: nosniff` y `Cache-Control: no-store`, como el resto de respuestas.
+
+## Auditoría, logs y notificaciones (módulo 5)
+
+### Registro de auditoría
+
+Cada acción relevante deja una entrada con **quién** (usuario, con su correo y nombre en ese momento), **cuándo** (UTC), **qué** (acción), **sobre qué** (tipo e identificador de la entidad), **los datos del cambio**, la organización, la IP y el identificador de la petición.
+
+```json
+{"id": 41, "created_at": "2025-03-10T09:12:03Z", "actor_id": 3, "actor_email": "agente@ticketflow.test", "actor_name": "Alicia Agente de Soporte",
+ "organization_id": 1, "action": "ticket.status_change", "entity_type": "ticket", "entity_id": 1,
+ "details": {"from": "open", "to": "in_progress"}, "ip": "203.0.113.9", "request_id": "9f2c41d07a5be318"}
+```
+
+| Acción | Cuándo se registra | Datos (`details`) |
+|---|---|---|
+| `auth.register` | Registro de un usuario. | |
+| `auth.login`, `auth.logout` | Inicio y cierre de sesión (API y panel). | |
+| `auth.password_reset` | Contraseña restablecida con el código. | `sessions_revoked` |
+| `org.create`, `org.deactivate` | Alta y desactivación de una organización. | `name` |
+| `user.invite` | Invitación creada. | `email`, `role`, `mail_sent` |
+| `user.invitation_accepted` | Invitación aceptada (cuenta creada). | `role`, `invited_by`, `invitation_id` |
+| `user.role_change` | Cambio de rol. | `email`, `from`, `to` |
+| `user.deactivate`, `user.reactivate` | Cuenta desactivada o reactivada. | `email`, `role` |
+| `ticket.create` | Ticket creado. | `title`, `priority`, `category`, `tags` |
+| `ticket.update` | Edición de campos. | `changes`: `{campo: {from, to}}`; de la descripción solo consta que cambió |
+| `ticket.status_change` | Cambio de estado. | `from`, `to` |
+| `ticket.assign`, `ticket.unassign` | Agente asignado o retirado. | `from`, `to`, `to_name` / `from_name` |
+| `ticket.delete` | Ticket eliminado. | `title`, `status`, `priority`, `creator_id`, `assignee_id` |
+| `export.tickets`, `export.monthly_report` | Exportación generada (API o panel). | `format`, `rows`, `filters` (sin `format` ni `filename`) |
+
+Solo se registra lo que ocurrió: una acción rechazada (`403`, `404`, `422`) no deja entrada, y tampoco una que no cambia nada (mismo rol, mismo estado, mismo agente, quitar un agente que no hay, desactivar lo ya desactivado). La carga de fixtures al arrancar tampoco se audita.
+
+### Quién puede consultarla
+
+La consulta es **solo para administradores**:
+
+| Rol | Ve |
+|---|---|
+| Administrador global | Todas las entradas. Puede acotar con `organization_id`. |
+| Administrador de organización | Solo las de su organización. Pedir otra devuelve `404`, como el resto de recursos fuera de su ámbito. Tampoco ve las acciones sin organización (las del administrador global). |
+| Agente, cliente | `403 forbidden`. |
+
+### Endpoints
+
+| Método y ruta | Quién | Descripción |
+|---|---|---|
+| `GET /api/v1/audit` | administradores | Página de entradas: `{"items": [...], "total": n, "limit": n, "offset": n}`. |
+| `GET /api/v1/notifications` | cualquier usuario | Las notificaciones **del propio usuario**. |
+| `GET /app/audit` | administradores | Página de auditoría del panel (también enlazada como «Auditoría» en el menú, solo para ellos). |
+
+Parámetros de `GET /api/v1/audit` (todos opcionales; se rechazan con `400 invalid_query` los desconocidos, los repetidos y los mal formados):
+
+| Parámetro | Descripción |
+|---|---|
+| `action` | Una acción exacta (`ticket.assign`) o una categoría terminada en `.*` (`auth.*`, `org.*`, `user.*`, `ticket.*`, `export.*`). |
+| `user_id` | Autor de la acción. |
+| `entity_type`, `entity_id` | Tipo (`ticket`, `user`, `organization`, `invitation`) e identificador de la entidad afectada. |
+| `organization_id` | Organización (el administrador de organización solo puede indicar la suya). |
+| `from`, `to` | Rango de fechas inclusivo: `AAAA-MM-DD` (`to` incluye todo el día, en UTC) o un instante RFC 3339. |
+| `dir` | `desc` (por defecto, lo más reciente primero) o `asc`. |
+| `limit`, `offset` | Paginación (50 por defecto, 200 como máximo). |
+
+```sh
+# Quién cambió el ticket 1, de más antiguo a más reciente
+curl -s "localhost:8080/api/v1/audit?entity_type=ticket&entity_id=1&dir=asc" -H "Authorization: Bearer $TOKEN"
+# Cambios de rol y desactivaciones de usuarios de este mes
+curl -s "localhost:8080/api/v1/audit?action=user.*&from=2025-03-01" -H "Authorization: Bearer $TOKEN"
+```
+
+### Notificaciones por correo
+
+Se envían a través de la interfaz `mailer.Mailer` del módulo 1 (en este proyecto, el buzón en memoria) y se guardan para que cada usuario pueda listarlas.
+
+| Evento | Tipo (`kind`) | Destinatarios |
+|---|---|---|
+| Un ticket se asigna a un agente | `ticket_assigned` | El agente asignado y el creador del ticket. |
+| Cambia el estado de un ticket | `ticket_status_changed` | El creador y el agente asignado. |
+| Se invita a un usuario | `invitation` | La persona invitada. |
+
+- **Nunca se avisa a quien hace el cambio**, ni dos veces a la misma persona, ni a cuentas desactivadas (o de una organización desactivada).
+- No avisan: quitar el agente, editar un ticket, eliminarlo ni las acciones que no cambian nada.
+- Una notificación tiene `id`, `kind`, `subject`, `body`, `ticket_id`, `status` (`sent` o `failed`) y `created_at`. El listado acepta `kind`, `limit` y `offset`, ordena lo más reciente primero y **solo devuelve las del usuario autenticado**: no hay parámetro para pedir las de otro.
+- **La notificación de una invitación se guarda sin el enlace.** El enlace es un secreto de un solo uso; el correo real lo lleva y la copia guardada no. La invitación se asocia al correo, así que la persona invitada la ve en su lista en cuanto crea la cuenta.
+- Si el envío falla, la acción sigue adelante (el ticket queda asignado), la notificación se guarda como `failed` y el error va al log. La invitación es la excepción heredada del módulo 2: sigue respondiendo `502 mail_failed`.
+- Los correos de recuperación de contraseña no se guardan como notificaciones: llevan un código secreto.
+
+### Log de la aplicación
+
+Salida estándar de error, **un objeto JSON por línea** (`TICKETFLOW_LOG_FORMAT=text` para `clave=valor`):
+
+```json
+{"time":"2025-03-10T09:12:03.512Z","level":"INFO","msg":"petición","method":"PUT","path":"/api/v1/tickets/1/status","status":200,"duration_ms":1.84,"request_id":"9f2c41d07a5be318","remote_ip":"203.0.113.9","user_id":3}
+```
+
+- Una línea por petición, con nivel `INFO` (2xx y 3xx), `WARN` (4xx) o `ERROR` (5xx, y los pánicos, que además se recuperan con un `500`).
+- Cada respuesta lleva la cabecera **`X-Request-ID`**. Si el cliente (o un proxy) envía una válida (`[A-Za-z0-9._-]`, hasta 64 caracteres) se reutiliza; si no, se genera una. El mismo identificador aparece en el log, en los errores internos y en las entradas de auditoría, de modo que una entrada se enlaza con sus líneas de log.
+- No se registran la query, las cabeceras ni el cuerpo, ni contraseñas, tokens o códigos. Los inicios de sesión fallidos se registran como aviso con el motivo, **sin el correo escrito** (con frecuencia es una contraseña pegada en el campo equivocado).
 
 ## Panel web
 
@@ -369,6 +570,7 @@ La lista de tickets tiene un enlace «Exportar estos resultados» que abre la p�
 | `GET /app/tickets/new`, `POST /app/tickets` | sesión | **Creación de tickets.** El administrador global elige la organización. |
 | `GET /app/tickets/{id}`, `POST /app/tickets/{id}` | sesión | **Edición**, con los formularios de estado, agente y eliminación según el rol. |
 | `POST /app/tickets/{id}/status`, `/assignee`, `/delete` | sesión | Cambiar estado, asignar o quitar agente, y eliminar. |
+| `GET /app/audit` | administradores | **Auditoría.** Tabla de entradas con filtros (acción o categoría, usuario, entidad, fechas y orden), paginación y la columna de organización solo para el administrador global. Los demás roles reciben la página de acceso denegado. |
 | `GET, POST /app/invitations/accept?token=...` | público | Página a la que lleva el enlace del correo: muestra la organización y el rol y pide nombre y contraseña. |
 
 El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=/app`) con el mismo token de acceso. La API solo acepta el token en la cabecera `Authorization` e ignora la cookie. Las acciones del panel redirigen a la lista con un aviso (`?notice=...`, `?error=...`); solo se aceptan claves de una lista fija, de modo que la URL no puede inyectar texto en la página.
@@ -383,7 +585,7 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 - **Inicio de sesión.** Un correo desconocido y una contraseña incorrecta devuelven la misma respuesta, y se verifica un hash de referencia para que el tiempo no delate si la cuenta existe.
 - **Recuperación de contraseña.** Código de 10 símbolos (50 bits, `XXXXX-XXXXX`) guardado como hash, con caducidad y máximo de 5 intentos contados con un `UPDATE` atómico. Un código nuevo invalida los anteriores. El cambio de contraseña consume el código, guarda el hash nuevo y revoca todas las sesiones en una transacción. `forgot` responde igual exista o no la cuenta.
 - **CSRF.** Las rutas `POST` de `/app` pasan por `http.CrossOriginProtection`. La API no usa cookies.
-- **Cabeceras y logs.** Cabeceras de seguridad y CSP en todas las respuestas, `Cache-Control: no-store` en las dinámicas. Los logs registran método, ruta, estado y duración, sin query, cabeceras ni cuerpos.
+- **Cabeceras y logs.** Cabeceras de seguridad y CSP en todas las respuestas, `Cache-Control: no-store` en las dinámicas. Los logs registran método, ruta, estado, duración, identificador de la petición, IP y usuario, sin query, cabeceras ni cuerpos (ver el módulo 5).
 
 ### Organizaciones, usuarios e invitaciones (módulo 2)
 
@@ -409,6 +611,19 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 - **Eliminar es definitivo.** Borra el ticket y sus etiquetas; no hay papelera.
 - **El panel reutiliza el servicio de la API.** La lista, los filtros y los permisos son los mismos. Lo que escribe el usuario se escapa en las plantillas (título, descripción, etiquetas, nombres) y los avisos de las redirecciones salen de listas fijas.
 
+### Auditoría, logs y notificaciones (módulo 5)
+
+- **La auditoría no puede frenar el trabajo.** Si no se puede escribir una entrada, el error va al log y la acción continúa. Es la opción habitual en una aplicación de soporte; si hiciera falta una auditoría de cumplimiento (no repudio) habría que escribir la entrada en la misma transacción que el cambio.
+- **Solo añade, nunca modifica.** La tabla `audit_events` tiene un disparador que impide los `UPDATE`, y la aplicación no tiene operación de edición ni de borrado. La única forma de que desaparezca una entrada es la retención.
+- **El autor se guarda como copia.** La entrada guarda el correo y el nombre del autor en ese momento y no una clave foránea, así que sigue siendo legible aunque el usuario cambie, se desactive o se retire.
+- **Los inicios de sesión fallidos no se auditan.** Cualquiera puede generarlos sin autenticarse, y llenarían la auditoría (que está en memoria y tiene máximo) hasta desplazar los eventos reales. Van al log como aviso.
+- **La IP es la de la conexión.** No se usa `X-Forwarded-For` ni `X-Real-IP`, porque los fija quien hace la petición y permitirían falsear el origen en la auditoría. Detrás de un proxy inverso se verá la IP del proxy.
+- **`X-Request-ID` entrante, solo si es seguro.** Un valor con espacios, comillas, saltos de línea o más de 64 caracteres se descarta y se genera otro, para que nadie inyecte líneas o campos falsos en el log.
+- **Datos acotados y sin secretos.** Los textos se recortan (200 caracteres), la descripción de un ticket no se copia (solo consta que cambió), cada entrada admite como máximo 8 KB de detalles y nunca se guardan contraseñas, tokens, códigos ni enlaces de invitación.
+- **Retención por número de entradas.** `TICKETFLOW_AUDIT_MAX_EVENTS` y `TICKETFLOW_NOTIFICATIONS_MAX` limitan el crecimiento de una base de datos que vive en memoria. El buzón de correo en memoria del binario también tiene un máximo (10 000 mensajes).
+- **El ámbito se decide en el servicio.** `AuditService.List` es el único sitio donde se aplica «global ve todo, de organización solo lo suyo»; la API y el panel lo comparten.
+- **Esquema.** `004_audit_notifications.sql` crea `audit_events` (con índices por organización, autor, acción y entidad) y `notifications`.
+
 ## Limitaciones conocidas
 
 - Solo se puede invitar a correos **sin cuenta**. Un cliente que se autorregistró no puede ser invitado después a una organización (responde `409 email_taken`); hacerlo exigiría confirmar su identidad al unir la cuenta existente.
@@ -418,16 +633,21 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 - El registro responde `409` cuando el correo ya existe, y la invitación hace lo mismo, por lo que ambos permiten saber qué correos tienen cuenta. En la invitación solo lo ve un administrador autenticado.
 - No hay límite de peticiones por IP en el inicio de sesión. Solo se limitan los intentos del código de recuperación.
 - Un `404` o un `405` de una ruta inexistente de la API devuelve el texto plano de `net/http`, no JSON.
-- No hay comentarios, historial de cambios ni adjuntos en los tickets, ni notificaciones por correo al asignarlos o cambiar su estado. Tampoco hay reglas de transición entre estados: el personal puede pasar de cualquier estado a cualquier otro.
+- No hay comentarios ni adjuntos en los tickets, y el historial de cambios solo lo ven los administradores a través de la auditoría. Tampoco hay reglas de transición entre estados: el personal puede pasar de cualquier estado a cualquier otro.
 - Al desactivar a un agente o degradarlo, sus tickets asignados siguen a su nombre hasta que alguien los reasigne; ya no se le podrán asignar nuevos.
 - **Fuentes del PDF.** Usa las fuentes estándar de PDF (Helvetica), que cubren el español y el alfabeto occidental (Windows-1252). Los caracteres que no existen en esa codificación (japonés, árabe, emoji...) aparecen como un punto en el PDF; el CSV conserva el texto original. Para cubrirlos habría que incrustar una fuente TrueType.
 - **Títulos largos en el PDF.** El resumen muestra cada título en una línea y lo acorta con «...» si no cabe en la columna. El texto completo está en el CSV.
-- **«Mensual» es por fecha de creación.** El informe cuenta los tickets creados en el mes con su estado de hoy. No dice cuántos se cerraron durante el mes, porque la aplicación no guarda la fecha de cierre ni el historial de estados. Eso exigiría registrar cada cambio de estado.
+- **«Mensual» es por fecha de creación.** El informe cuenta los tickets creados en el mes con su estado de hoy. No dice cuántos se cerraron durante el mes, porque la aplicación no guarda la fecha de cierre ni el historial de estados. La auditoría registra los cambios de estado, pero está en memoria y con un máximo de entradas, así que no sirve como fuente de un informe.
 - **Un agente sin tickets ese mes no aparece** en el informe, aunque exista.
 - **El CSV lleva BOM UTF-8**, que Excel necesita para los acentos. Algunos lectores programáticos lo muestran como un carácter extra al inicio de la primera cabecera; hay que quitarlo.
 - **Las exportaciones no son en streaming**: se construyen enteras en memoria (de ahí el máximo de filas). Los bytes de un PDF no son idénticos entre dos ejecuciones aunque el contenido sí lo sea, porque `fpdf` no ordena todas sus estructuras internas.
 - La búsqueda de texto recorre la tabla (`LIKE '%...%'`). Es suficiente para el volumen de esta aplicación en memoria, pero no escalaría a millones de tickets sin un índice de texto completo.
 - Las categorías son texto libre, no una lista administrada: «Red» y «red» se tratan como la misma al filtrar, pero «Redes» es otra.
+- **Auditoría y notificaciones en memoria.** Se pierden al reiniciar y, al alcanzar el máximo, se borran las más antiguas (cola FIFO). Un usuario que genere muchísimas acciones podría desplazar entradas antiguas antes de que alguien las revise; en un despliegue real convendría persistirlas o enviarlas a un almacén externo.
+- **Envío síncrono.** El correo se envía dentro de la petición. Con un servidor SMTP lento, la acción tardaría; para eso haría falta una cola.
+- **Las notificaciones solo tienen API.** No hay página en el panel para verlas, ni forma de marcarlas como leídas.
+- **Reasignar no avisa al agente anterior**, ni quitar el agente avisa a nadie.
+- **La consulta de auditoría no se audita.** Quién miró el registro no consta.
 - El binario usa `MemoryMailer`: no sale ningún correo real. Para probar a mano las invitaciones y la recuperación, arranca con `TICKETFLOW_LOG_MAILS=true` y copia el enlace o el código del log.
 
 ## Pruebas
@@ -437,7 +657,10 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 - `security`, `config`, `mailer`, `database`, `models`: unitarias.
 - `repositories`: contra SQLite real (unicidad, expiración, cascadas, restricciones de rol y organización, paginación, atomicidad de los cambios de contraseña y de la aceptación de invitaciones). Para los tickets: cada filtro por separado y combinados, comodines `%` y `_` literales, búsqueda con mayúsculas no ASCII, rangos de fechas inclusivos, cada campo de orden en ambos sentidos, orden estable al paginar, intentos de inyección SQL en `sort`, texto, categoría y etiquetas, e integridad del índice de búsqueda al editar.
 - `services`: matriz de permisos de los tickets por rol, organización y propiedad (ver, listar, crear, editar, cambiar estado, asignar, eliminar), validación de campos y consultas, y recuentos por estado. Además, matrices de permisos por rol y organización, flujos completos de invitación, cambio de rol y desactivación con un reloj simulado para comprobar la caducidad, y uso concurrente de códigos e invitaciones.
-- `handlers` y `templates`: traducción de errores a HTTP, rutas protegidas, parámetros de paginación, escape de HTML y navegación según el rol.
+- `handlers` y `templates`: traducción de errores a HTTP, rutas protegidas, parámetros de paginación, escape de HTML y navegación según el rol. Del módulo 5: la lectura de los parámetros de auditoría y notificaciones (fechas, repetidos, errores), el mapeo de errores, la página `/app/audit` por rol (columna de organización, filtros, paginación, escape) y el middleware (`X-Request-ID` generado, reutilizado o descartado, línea de log JSON con sus campos, nivel según el estado, `request_id` en los pánicos, sin query en el log).
+- `models`, `reqctx`, `logging`, `mailer`, `repositories` y `services` (módulo 5): catálogo de acciones, saneado del identificador de petición, formatos y niveles de log, buzón acotado, repositorio de auditoría (filtros, orden, paginación, retención, trigger que impide modificar) y de notificaciones (por usuario y por correo), y en los servicios el alcance por rol, los datos guardados en cada acción, que las acciones rechazadas o sin cambios no dejen rastro, los destinatarios de cada aviso y que una auditoría o un correo que fallan no rompan la acción.
 - `export`: el CSV (formato, BOM, CRLF, comas, comillas y saltos de línea, Unicode, **neutralización de fórmulas** en cada columna de texto), el PDF (estructura válida, texto extraído de las páginas, acentos y caracteres especiales, caracteres fuera de la fuente, títulos largos, paginación con cabecera repetida y «Página X de Y», metadatos, documento vacío), el ZIP (entradas, método de compresión, fecha, contenido igual al de los archivos sueltos) y el nombre de archivo (unos 70 nombres válidos y hostiles: rutas, saltos de línea, comillas, nombres reservados, Unicode, longitud, y que `Content-Disposition` no se pueda romper).
 - `repositories` y `services` (informes): el recuento por agente y estado, los límites del mes (primer y último segundo, enero/febrero/marzo, año bisiesto, mes por defecto), el ámbito de cada rol, el orden de las filas, la coherencia de los totales y el máximo de filas (justo en el límite y uno por encima).
 - `app`: pruebas de extremo a extremo con un servidor HTTP real, los fixtures reales y el correo en memoria, tanto para la API como para el panel web (con cookies y peticiones entre orígenes). Para las exportaciones comprueban, con los fixtures, que cada rol obtiene solo lo suyo en CSV, PDF y ZIP (incluido que ningún título ajeno aparece en ningún formato), que la exportación coincide con el listado para una treintena de búsquedas, los valores exactos del informe mensual de enero, febrero y marzo, el límite de filas, el nombre elegido, las entradas hostiles y la exportación desde el panel. Para los tickets comprueban, con los 12 tickets de los fixtures, qué ve cada rol, cada filtro y el orden resultante de cada campo, la paginación, el recuento por estado, cada operación y sus permisos, los errores de consulta y el escape de contenido guardado en el panel.
+
+Para el módulo 5, `app` comprueba con los fixtures y servidores HTTP reales: que el inicio y cierre de sesión, los cambios de rol, de usuarios y de organizaciones, el ciclo de vida de un ticket y las exportaciones (API y panel) generan sus entradas con los datos correctos; que los inicios fallidos y las acciones rechazadas o sin cambios no las generan; quién puede consultar y qué ve cada administrador; cada filtro, el orden y la paginación; los correos y las notificaciones de asignación, cambio de estado e invitación (destinatarios, exclusión de quien actúa, aislamiento entre usuarios, invitación sin enlace); el comportamiento con el correo caído; que ni la auditoría, ni las notificaciones, ni el log contengan tokens, contraseñas o códigos; la retención con límites pequeños; el `X-Request-ID`, la IP y el log JSON; y la página `/app/audit`.

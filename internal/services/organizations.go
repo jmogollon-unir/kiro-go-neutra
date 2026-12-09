@@ -25,8 +25,9 @@ type OrganizationStore interface {
 // OrganizationService gestiona las organizaciones. Todas las operaciones con
 // actor están reservadas al administrador global.
 type OrganizationService struct {
-	orgs OrganizationStore
-	now  func() time.Time
+	orgs  OrganizationStore
+	now   func() time.Time
+	audit Auditor
 }
 
 // NewOrganizationService crea el servicio. Si now es nil usa time.Now.
@@ -34,7 +35,14 @@ func NewOrganizationService(orgs OrganizationStore, now func() time.Time) *Organ
 	if now == nil {
 		now = time.Now
 	}
-	return &OrganizationService{orgs: orgs, now: now}
+	return &OrganizationService{orgs: orgs, now: now, audit: nopAuditor{}}
+}
+
+// WithAudit hace que el servicio registre en la auditoría la creación y la
+// desactivación de organizaciones. Devuelve el propio servicio.
+func (s *OrganizationService) WithAudit(a Auditor) *OrganizationService {
+	s.audit = a
+	return s
 }
 
 // Create crea una organización activa. Solo el administrador global.
@@ -42,7 +50,16 @@ func (s *OrganizationService) Create(ctx context.Context, actor *models.User, na
 	if err := requireGlobalAdmin(actor); err != nil {
 		return nil, err
 	}
-	return s.CreateOrganization(ctx, name)
+	org, err := s.CreateOrganization(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: idPtr(org.ID), Action: models.ActionOrgCreate,
+		EntityType: models.EntityOrganization, EntityID: idPtr(org.ID),
+		Details: map[string]any{"name": org.Name},
+	})
+	return org, nil
 }
 
 // CreateOrganization valida el nombre y crea la organización sin comprobar
@@ -102,11 +119,26 @@ func (s *OrganizationService) Deactivate(ctx context.Context, actor *models.User
 	if err := requireGlobalAdmin(actor); err != nil {
 		return nil, err
 	}
+	before, err := s.orgs.FindByID(ctx, id)
+	if errors.Is(err, repositories.ErrNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !before.Active {
+		return before, nil // ya estaba desactivada: no hay nada que hacer ni que registrar
+	}
 	if err := s.orgs.Deactivate(ctx, id); err != nil {
 		if errors.Is(err, repositories.ErrNotFound) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: idPtr(id), Action: models.ActionOrgDeactivate,
+		EntityType: models.EntityOrganization, EntityID: idPtr(id),
+		Details: map[string]any{"name": before.Name},
+	})
 	return s.orgs.FindByID(ctx, id)
 }

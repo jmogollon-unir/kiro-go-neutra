@@ -40,7 +40,15 @@ func newTestApp(t *testing.T, cfg config.Config) *testApp {
 	t.Helper()
 	logs := &bytes.Buffer{}
 	mail := mailer.NewMemoryMailer()
-	a, err := New(context.Background(), cfg, slog.New(slog.NewTextHandler(logs, nil)), mail)
+	return buildTestApp(t, cfg, mail, mail, logs, slog.NewTextHandler(logs, nil))
+}
+
+// buildTestApp arranca la aplicación con el mailer y el manejador de log indicados.
+// mail es el buzón en memoria que consultan los tests; send es lo que usa la aplicación
+// (el mismo buzón, o un envoltorio que falle).
+func buildTestApp(t *testing.T, cfg config.Config, mail *mailer.MemoryMailer, send mailer.Mailer, logs *bytes.Buffer, h slog.Handler) *testApp {
+	t.Helper()
+	a, err := New(context.Background(), cfg, slog.New(h), send)
 	if err != nil {
 		t.Fatal(err)
 	}

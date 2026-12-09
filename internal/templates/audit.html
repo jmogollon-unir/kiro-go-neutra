@@ -1,0 +1,88 @@
+{{define "content"}}
+<p class="meta">Registro de las acciones relevantes: quién las hizo, cuándo y qué cambió. Solo lo ven los administradores
+{{if .ShowOrganization}}(como administrador global ves todas las organizaciones){{else}}(ves las de tu organización){{end}}.</p>
+
+<form class="filters" method="get" action="/app/audit" novalidate>
+  {{$action := index .Filters "action"}}
+  <div>
+    <label for="action">Acción</label>
+    <select id="action" name="action">
+      <option value="">Todas</option>
+      {{range .AuditOptions}}<option value="{{.Value}}"{{if eq .Value $action}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+  </div>
+  <div>
+    <label for="user_id">Usuario (número)</label>
+    <input id="user_id" name="user_id" type="number" min="1" value="{{index .Filters "user_id"}}">
+  </div>
+  {{$entity := index .Filters "entity_type"}}
+  <div>
+    <label for="entity_type">Entidad</label>
+    <select id="entity_type" name="entity_type">
+      <option value="">Todas</option>
+      {{range .EntityTypes}}<option value="{{.}}"{{if eq . $entity}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </div>
+  <div>
+    <label for="entity_id">Entidad (número)</label>
+    <input id="entity_id" name="entity_id" type="number" min="1" value="{{index .Filters "entity_id"}}">
+  </div>
+  <div>
+    <label for="from">Desde</label>
+    <input id="from" name="from" type="date" value="{{index .Filters "from"}}">
+  </div>
+  <div>
+    <label for="to">Hasta</label>
+    <input id="to" name="to" type="date" value="{{index .Filters "to"}}">
+  </div>
+  {{$dir := index .Filters "dir"}}
+  <div>
+    <label for="dir">Orden</label>
+    <select id="dir" name="dir">
+      <option value="desc"{{if eq $dir "desc"}} selected{{end}}>Más recientes primero</option>
+      <option value="asc"{{if eq $dir "asc"}} selected{{end}}>Más antiguas primero</option>
+    </select>
+  </div>
+  <div class="buttons">
+    <button type="submit">Filtrar</button>
+    <a href="/app/audit">Limpiar</a>
+  </div>
+</form>
+
+<table>
+  <thead>
+    <tr>
+      <th>Fecha (UTC)</th>
+      <th>Usuario</th>
+      <th>Acción</th>
+      <th>Entidad</th>
+      {{if .ShowOrganization}}<th>Org.</th>{{end}}
+      <th>Datos del cambio</th>
+      <th>IP</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .AuditEvents}}
+    <tr>
+      <td>{{.CreatedAt.Format "02/01/2006 15:04:05"}}</td>
+      <td>{{if .ActorID}}{{.ActorName}}<br><span class="muted">{{.ActorEmail}} · #{{.ActorID}}</span>{{else}}<span class="muted">Sistema</span>{{end}}</td>
+      <td>{{.ActionLabel}}<br><span class="muted">{{.Action}}</span></td>
+      <td>{{if .EntityType}}{{.EntityType}}{{if .EntityID}} #{{.EntityID}}{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
+      {{if $.ShowOrganization}}<td>{{if .OrganizationID}}{{.OrganizationID}}{{else}}<span class="muted">—</span>{{end}}</td>{{end}}
+      <td><code>{{printf "%s" .Details}}</code></td>
+      <td>{{.IP}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="7">No hay entradas que coincidan con la búsqueda.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+<p class="muted">{{.Total}} entrada(s) en total.</p>
+
+{{if or .PrevURL .NextURL}}
+<p class="pager">
+  {{if .PrevURL}}<a href="{{.PrevURL}}">« Anterior</a>{{end}}
+  {{if .NextURL}}<a href="{{.NextURL}}">Siguiente »</a>{{end}}
+</p>
+{{end}}
+{{end}}

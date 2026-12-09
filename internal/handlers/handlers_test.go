@@ -123,7 +123,27 @@ func (s stubReports) MonthlyReport(context.Context, *models.User, services.Month
 	}
 	return &models.MonthlyReport{Month: "2025-02", Agents: []models.MonthlyAgentRow{}}, nil
 }
-func (s stubReports) MaxRows() int { return 100 }
+func (s stubReports) RecordExport(context.Context, *models.User, services.ExportRecord) {}
+func (s stubReports) MaxRows() int                                                      { return 100 }
+
+// stubAudit y stubNotifications devuelven una página vacía o el error indicado.
+type stubAudit struct{ err error }
+
+func (s stubAudit) List(context.Context, *models.User, services.AuditQuery) (*models.Page[*models.AuditEvent], error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &models.Page[*models.AuditEvent]{Items: []*models.AuditEvent{}, Limit: 50}, nil
+}
+
+type stubNotifications struct{ err error }
+
+func (s stubNotifications) List(context.Context, *models.User, services.NotificationQuery) (*models.Page[*models.Notification], error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &models.Page[*models.Notification]{Items: []*models.Notification{}, Limit: 50}, nil
+}
 
 func newRouter(t *testing.T, auth AuthService) (http.Handler, *bytes.Buffer) {
 	t.Helper()
@@ -141,7 +161,7 @@ func newRouter(t *testing.T, auth AuthService) (http.Handler, *bytes.Buffer) {
 		adminErr = sa.err
 	}
 	h, err := NewRouter(Deps{
-		Auth: auth, Orgs: stubOrgs{err: adminErr}, Members: stubMembers{err: adminErr}, Tickets: stubTickets{err: adminErr}, Reports: stubReports{err: adminErr}, Renderer: renderer, Static: static,
+		Auth: auth, Orgs: stubOrgs{err: adminErr}, Members: stubMembers{err: adminErr}, Tickets: stubTickets{err: adminErr}, Reports: stubReports{err: adminErr}, Audit: stubAudit{err: adminErr}, Notifications: stubNotifications{err: adminErr}, Renderer: renderer, Static: static,
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	})
 	if err != nil {
@@ -381,7 +401,7 @@ func fullRouter(t *testing.T, orgs OrganizationService, members MembershipServic
 	static, _ := templates.Static()
 	h, err := NewRouter(Deps{
 		Auth: userAuth{user: &models.User{ID: 1, Role: models.RoleGlobalAdmin, Active: true, OrganizationActive: true}},
-		Orgs: orgs, Members: members, Tickets: tk, Reports: stubReports{}, Renderer: renderer, Static: static,
+		Orgs: orgs, Members: members, Tickets: tk, Reports: stubReports{}, Audit: stubAudit{}, Notifications: stubNotifications{}, Renderer: renderer, Static: static,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {

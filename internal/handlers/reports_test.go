@@ -33,6 +33,11 @@ type recReports struct {
 	monthly  services.MonthlyQuery
 	exported int
 	maxRows  int
+	recorded []services.ExportRecord
+}
+
+func (r *recReports) RecordExport(_ context.Context, _ *models.User, rec services.ExportRecord) {
+	r.recorded = append(r.recorded, rec)
 }
 
 func (r *recReports) ExportTickets(_ context.Context, _ *models.User, q services.TicketQuery) ([]*models.Ticket, error) {
@@ -83,7 +88,7 @@ func exportRouter(t *testing.T, rep ReportService, logs io.Writer) http.Handler 
 	static, _ := templates.Static()
 	h, err := NewRouter(Deps{
 		Auth: userAuth{user: &models.User{ID: 1, Name: "Ana Admin", Role: models.RoleGlobalAdmin, Active: true, OrganizationActive: true}},
-		Orgs: stubOrgs{}, Members: stubMembers{}, Tickets: stubTickets{}, Reports: rep, Renderer: renderer, Static: static,
+		Orgs: stubOrgs{}, Members: stubMembers{}, Tickets: stubTickets{}, Reports: rep, Audit: stubAudit{}, Notifications: stubNotifications{}, Renderer: renderer, Static: static,
 		Logger: slog.New(slog.NewTextHandler(logs, nil)), Now: func() time.Time { return fixedNow },
 	})
 	if err != nil {

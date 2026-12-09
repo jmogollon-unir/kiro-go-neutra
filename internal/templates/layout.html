@@ -14,7 +14,7 @@
       <a href="/app/tickets">Tickets</a>
       <a href="/app/export">Exportar</a>
       {{if .User.IsGlobalAdmin}}<a href="/app/organizations">Organizaciones</a>{{end}}
-      {{if .User.CanManageUsers}}<a href="/app/users">Usuarios</a>{{end}}
+      {{if .User.CanManageUsers}}<a href="/app/users">Usuarios</a><a href="/app/audit">Auditoría</a>{{end}}
     </nav>
     <form class="inline" method="post" action="/app/logout">
       <span class="who">{{.User.Name}}</span>
@@ -22,7 +22,7 @@
     </form>
     {{end}}
   </header>
-  <main class="card{{if or .Members .Organizations .Tickets .Ticket}} wide{{end}}">
+  <main class="card{{if or .Members .Organizations .Tickets .Ticket .AuditEvents .AuditOptions}} wide{{end}}">
     <h1>{{.Title}}</h1>
     {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}

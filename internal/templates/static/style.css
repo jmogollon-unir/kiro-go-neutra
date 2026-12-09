@@ -50,3 +50,4 @@ textarea { box-sizing: border-box; width: 100%; margin-top: .25rem; padding: .5r
 .panel form { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; }
 .panel form label { margin: 0; }
 .meta { color: #5b6875; font-size: .85rem; }
+code { font-size: .8rem; word-break: break-word; }

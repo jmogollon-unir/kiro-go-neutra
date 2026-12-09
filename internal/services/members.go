@@ -12,6 +12,7 @@ import (
 	"ticketflow/internal/mailer"
 	"ticketflow/internal/models"
 	"ticketflow/internal/repositories"
+	"ticketflow/internal/reqctx"
 	"ticketflow/internal/security"
 )
 
@@ -52,6 +53,22 @@ type MembershipService struct {
 	hasher      PasswordHasher
 	mail        mailer.Mailer
 	opts        MembershipOptions
+	audit       Auditor
+	notifier    InvitationNotifier
+}
+
+// WithAudit hace que el servicio registre en la auditoría las invitaciones, los
+// cambios de rol y las desactivaciones y reactivaciones. Devuelve el propio servicio.
+func (s *MembershipService) WithAudit(a Auditor) *MembershipService {
+	s.audit = a
+	return s
+}
+
+// WithNotifier hace que el servicio deje constancia de cada invitación enviada
+// en las notificaciones de la persona invitada. Devuelve el propio servicio.
+func (s *MembershipService) WithNotifier(n InvitationNotifier) *MembershipService {
+	s.notifier = n
+	return s
 }
 
 // NewMembershipService crea el servicio de miembros.
@@ -69,7 +86,7 @@ func NewMembershipService(users MemberStore, orgs OrganizationStore, invitations
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &MembershipService{users: users, orgs: orgs, invitations: invitations, hasher: hasher, mail: mail, opts: opts}, nil
+	return &MembershipService{users: users, orgs: orgs, invitations: invitations, hasher: hasher, mail: mail, opts: opts, audit: nopAuditor{}}, nil
 }
 
 // organization carga la organización o devuelve ErrNotFound.
@@ -185,8 +202,21 @@ func (s *MembershipService) Invite(ctx context.Context, actor *models.User, orgI
 			actor.Name, org.Name, strings.ToLower(role.Label()), link,
 			inv.ExpiresAt.Format("02/01/2006 15:04 MST")),
 	}
-	if err := s.mail.Send(ctx, msg); err != nil {
-		s.opts.Logger.Error("no se pudo enviar la invitación", "organization_id", org.ID, "error", err)
+	sendErr := s.mail.Send(ctx, msg)
+	if sendErr != nil {
+		s.opts.Logger.Error("no se pudo enviar la invitación",
+			append([]any{"organization_id", org.ID, "error", sendErr}, reqctx.Attrs(ctx)...)...)
+	}
+	if s.notifier != nil {
+		s.notifier.InvitationSent(ctx, actor, org, email, role, sendErr == nil)
+	}
+	// La invitación existe aunque el correo no haya salido, así que se audita siempre.
+	s.audit.Record(ctx, AuditEntry{
+		Actor: actor, OrganizationID: idPtr(org.ID), Action: models.ActionUserInvite,
+		EntityType: models.EntityInvitation, EntityID: idPtr(inv.ID),
+		Details: map[string]any{"email": email, "role": string(role), "mail_sent": sendErr == nil},
+	})
+	if sendErr != nil {
 		return nil, ErrMailFailed
 	}
 	return inv, nil
@@ -201,7 +231,8 @@ func (s *MembershipService) ChangeRole(ctx context.Context, actor *models.User, 
 	if actor.ID == userID {
 		return nil, ErrSelfModification
 	}
-	if _, err := s.member(ctx, orgID, userID); err != nil {
+	target, err := s.member(ctx, orgID, userID)
+	if err != nil {
 		return nil, err
 	}
 	if !role.IsOrganizationRole() {
@@ -212,6 +243,13 @@ func (s *MembershipService) ChangeRole(ctx context.Context, actor *models.User, 
 			return nil, ErrNotFound
 		}
 		return nil, err
+	}
+	if target.Role != role {
+		s.audit.Record(ctx, AuditEntry{
+			Actor: actor, OrganizationID: idPtr(orgID), Action: models.ActionUserRoleChange,
+			EntityType: models.EntityUser, EntityID: idPtr(userID),
+			Details: map[string]any{"email": target.Email, "from": string(target.Role), "to": string(role)},
+		})
 	}
 	return s.users.FindByID(ctx, userID)
 }
@@ -234,7 +272,8 @@ func (s *MembershipService) setActive(ctx context.Context, actor *models.User, o
 	if actor.ID == userID {
 		return nil, ErrSelfModification
 	}
-	if _, err := s.member(ctx, orgID, userID); err != nil {
+	target, err := s.member(ctx, orgID, userID)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.users.SetActive(ctx, userID, active); err != nil {
@@ -242,6 +281,17 @@ func (s *MembershipService) setActive(ctx context.Context, actor *models.User, o
 			return nil, ErrNotFound
 		}
 		return nil, err
+	}
+	if target.Active != active { // repetir la operación no deja otra entrada
+		action := models.ActionUserDeactivate
+		if active {
+			action = models.ActionUserReactivate
+		}
+		s.audit.Record(ctx, AuditEntry{
+			Actor: actor, OrganizationID: idPtr(orgID), Action: action,
+			EntityType: models.EntityUser, EntityID: idPtr(userID),
+			Details: map[string]any{"email": target.Email, "role": string(target.Role)},
+		})
 	}
 	return s.users.FindByID(ctx, userID)
 }
@@ -324,5 +374,10 @@ func (s *MembershipService) AcceptInvitation(ctx context.Context, token, name, p
 		}
 		return nil, err
 	}
+	s.audit.Record(ctx, AuditEntry{
+		Actor: user, OrganizationID: idPtr(org.ID), Action: models.ActionInvitationAccept,
+		EntityType: models.EntityUser, EntityID: idPtr(user.ID),
+		Details: map[string]any{"role": string(inv.Role), "invited_by": inv.InvitedBy, "invitation_id": inv.ID},
+	})
 	return user, nil
 }

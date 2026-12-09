@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
@@ -45,6 +46,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 type env struct {
+	db       *sql.DB
 	svc      *AuthService
 	orgs     *OrganizationService
 	members  *MembershipService
@@ -70,6 +72,7 @@ func newEnv(t *testing.T) *env {
 	}
 	orgRepo := repositories.NewOrganizationRepository(db)
 	e := &env{
+		db:       db,
 		orgRepo:  orgRepo,
 		mail:     mailer.NewMemoryMailer(),
 		clock:    &fakeClock{t: time.Date(2025, 3, 10, 12, 0, 0, 0, time.UTC)},

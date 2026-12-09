@@ -21,15 +21,27 @@ type Mailer interface {
 	Send(ctx context.Context, msg Message) error
 }
 
+// DefaultMemoryLimit es el número de mensajes que conserva el correo en memoria
+// del binario. Los mensajes no se pueden sacar del proceso, así que sin un límite
+// crecerían mientras la aplicación siga en marcha.
+const DefaultMemoryLimit = 10_000
+
 // MemoryMailer guarda los mensajes enviados en memoria. Es seguro para uso concurrente.
 type MemoryMailer struct {
 	mu   sync.Mutex
 	sent []Message
+	max  int
 }
 
-// NewMemoryMailer crea un MemoryMailer vacío.
+// NewMemoryMailer crea un MemoryMailer vacío que conserva todos los mensajes.
 func NewMemoryMailer() *MemoryMailer {
 	return &MemoryMailer{}
+}
+
+// NewBoundedMemoryMailer crea un MemoryMailer que conserva solo los últimos max
+// mensajes; al llegar un mensaje nuevo, el más antiguo se descarta.
+func NewBoundedMemoryMailer(max int) *MemoryMailer {
+	return &MemoryMailer{max: max}
 }
 
 // Send guarda el mensaje.
@@ -37,15 +49,28 @@ func (m *MemoryMailer) Send(_ context.Context, msg Message) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sent = append(m.sent, msg)
+	// Se compacta de vez en cuando, no en cada mensaje, para que el coste sea constante.
+	if m.max > 0 && len(m.sent) >= 2*m.max {
+		m.sent = append([]Message(nil), m.sent[len(m.sent)-m.max:]...)
+	}
 	return nil
 }
 
-// Sent devuelve una copia de todos los mensajes enviados, en orden de envío.
+// visible devuelve los mensajes que se conservan. Hay que llamarlo con el bloqueo tomado.
+func (m *MemoryMailer) visible() []Message {
+	if m.max > 0 && len(m.sent) > m.max {
+		return m.sent[len(m.sent)-m.max:]
+	}
+	return m.sent
+}
+
+// Sent devuelve una copia de los mensajes conservados, en orden de envío.
 func (m *MemoryMailer) Sent() []Message {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]Message, len(m.sent))
-	copy(out, m.sent)
+	v := m.visible()
+	out := make([]Message, len(v))
+	copy(out, v)
 	return out
 }
 
@@ -54,7 +79,7 @@ func (m *MemoryMailer) SentTo(address string) []Message {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Message
-	for _, msg := range m.sent {
+	for _, msg := range m.visible() {
 		if strings.EqualFold(msg.To, address) {
 			out = append(out, msg)
 		}

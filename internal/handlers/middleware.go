@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"ticketflow/internal/reqctx"
 )
 
 // statusRecorder guarda el código de estado para el log de peticiones.
@@ -29,7 +31,7 @@ func withRecover(log *slog.Logger, next http.Handler) http.Handler {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
-				log.Error("pánico en el handler", "panic", v, "method", r.Method, "path", r.URL.Path)
+				log.Error("pánico en el handler", append([]any{"panic", v, "method", r.Method, "path", r.URL.Path}, reqctx.Attrs(r.Context())...)...)
 				http.Error(w, "error interno del servidor", http.StatusInternalServerError)
 			}
 		}()
@@ -53,13 +55,45 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// withLogging registra método, ruta, estado y duración. No registra la query
-// ni las cabeceras para no filtrar datos sensibles.
+// withRequestInfo crea los datos de la petición (identificador e IP), los guarda
+// en el contexto y devuelve el identificador en la cabecera X-Request-ID.
+func withRequestInfo(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := reqctx.FromRequest(r)
+		w.Header().Set("X-Request-ID", info.ID)
+		next.ServeHTTP(w, r.WithContext(reqctx.With(r.Context(), info)))
+	})
+}
+
+// withLogging escribe una línea de log estructurada por petición: método, ruta,
+// estado, duración, identificador de la petición, IP y usuario (si se
+// identificó). Los errores de cliente salen como aviso y los del servidor como
+// error. No registra la query, las cabeceras ni el cuerpo, para no filtrar datos sensibles.
 func withLogging(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		log.Info("petición", "method", r.Method, "path", r.URL.Path, "status", rec.status, "duration", time.Since(start))
+
+		level := slog.LevelInfo
+		switch {
+		case rec.status >= 500:
+			level = slog.LevelError
+		case rec.status >= 400:
+			level = slog.LevelWarn
+		}
+		attrs := []slog.Attr{
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Int("status", rec.status),
+			slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
+		}
+		if info := reqctx.From(r.Context()); info != nil {
+			attrs = append(attrs, slog.String("request_id", info.ID), slog.String("remote_ip", info.IP))
+			if info.UserID != 0 {
+				attrs = append(attrs, slog.Int64("user_id", info.UserID))
+			}
+		}
+		log.LogAttrs(r.Context(), level, "petición", attrs...)
 	})
 }

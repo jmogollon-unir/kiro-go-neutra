@@ -14,11 +14,13 @@ import (
 
 	"ticketflow/internal/app"
 	"ticketflow/internal/config"
+	"ticketflow/internal/logging"
 	"ticketflow/internal/mailer"
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	// Hasta leer la configuración, el log usa el formato por defecto (JSON).
+	logger, _ := logging.New(os.Stderr, logging.FormatJSON, slog.LevelInfo)
 	if err := run(logger); err != nil {
 		logger.Error("la aplicación terminó con error", "error", err)
 		os.Exit(1)
@@ -30,11 +32,19 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("configuración: %w", err)
 	}
+	level, err := logging.ParseLevel(cfg.LogLevel)
+	if err != nil {
+		return fmt.Errorf("configuración: %w", err)
+	}
+	if logger, err = logging.New(os.Stderr, cfg.LogFormat, level); err != nil {
+		return fmt.Errorf("configuración: %w", err)
+	}
+	slog.SetDefault(logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	a, err := app.New(ctx, cfg, logger, mailer.NewMemoryMailer())
+	a, err := app.New(ctx, cfg, logger, mailer.NewBoundedMemoryMailer(mailer.DefaultMemoryLimit))
 	if err != nil {
 		return err
 	}

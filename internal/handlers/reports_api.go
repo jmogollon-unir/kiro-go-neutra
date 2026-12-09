@@ -5,11 +5,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"ticketflow/internal/export"
 	"ticketflow/internal/models"
+	"ticketflow/internal/reqctx"
 	"ticketflow/internal/services"
 )
 
@@ -17,6 +20,7 @@ import (
 type ReportService interface {
 	ExportTickets(ctx context.Context, actor *models.User, q services.TicketQuery) ([]*models.Ticket, error)
 	MonthlyReport(ctx context.Context, actor *models.User, q services.MonthlyQuery) (*models.MonthlyReport, error)
+	RecordExport(ctx context.Context, actor *models.User, r services.ExportRecord)
 	MaxRows() int
 }
 
@@ -61,6 +65,7 @@ func writeExport(w http.ResponseWriter, res *export.Result) {
 
 // ticketsExport genera la exportación de tickets visibles para el actor.
 func ticketsExport(r *http.Request, svc ReportService, log *slog.Logger, actor *models.User, req exportRequest, q services.TicketQuery, now time.Time) (*export.Result, error) {
+	filters := exportFilters(r.URL.Query())
 	tickets, err := svc.ExportTickets(r.Context(), actor, q)
 	if err != nil {
 		return nil, err
@@ -69,12 +74,14 @@ func ticketsExport(r *http.Request, svc ReportService, log *slog.Logger, actor *
 	if err != nil {
 		return nil, err
 	}
-	log.Info("exportación", "user_id", actor.ID, "kind", "tickets", "format", string(req.Format), "rows", len(tickets), "bytes", len(res.Body))
+	log.Info("exportación", append([]any{"user_id", actor.ID, "kind", "tickets", "format", string(req.Format), "rows", len(tickets), "bytes", len(res.Body)}, reqctx.Attrs(r.Context())...)...)
+	svc.RecordExport(r.Context(), actor, services.ExportRecord{Kind: "tickets", Format: string(req.Format), Rows: len(tickets), Filters: filters})
 	return res, nil
 }
 
 // monthlyExport genera la exportación del informe mensual.
 func monthlyExport(r *http.Request, svc ReportService, log *slog.Logger, actor *models.User, req exportRequest, q services.MonthlyQuery, now time.Time) (*export.Result, error) {
+	filters := exportFilters(r.URL.Query())
 	report, err := svc.MonthlyReport(r.Context(), actor, q)
 	if err != nil {
 		return nil, err
@@ -83,7 +90,8 @@ func monthlyExport(r *http.Request, svc ReportService, log *slog.Logger, actor *
 	if err != nil {
 		return nil, err
 	}
-	log.Info("exportación", "user_id", actor.ID, "kind", "monthly", "format", string(req.Format), "rows", len(report.Agents), "bytes", len(res.Body))
+	log.Info("exportación", append([]any{"user_id", actor.ID, "kind", "monthly", "format", string(req.Format), "rows", len(report.Agents), "bytes", len(res.Body)}, reqctx.Attrs(r.Context())...)...)
+	svc.RecordExport(r.Context(), actor, services.ExportRecord{Kind: "monthly_report", Format: string(req.Format), Rows: len(report.Agents), Filters: filters})
 	return res, nil
 }
 
@@ -129,4 +137,19 @@ func (a *reportAPI) exportMonthly(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeExport(w, res)
+}
+
+// exportFilters resume los criterios de búsqueda de una exportación para la
+// auditoría: todos los parámetros menos el formato y el nombre del archivo.
+func exportFilters(values url.Values) map[string]string {
+	out := map[string]string{}
+	for k, vals := range values {
+		if k == "format" || k == "filename" {
+			continue
+		}
+		if v := strings.TrimSpace(strings.Join(vals, ",")); v != "" {
+			out[k] = v
+		}
+	}
+	return out
 }
