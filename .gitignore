@@ -1,0 +1,4 @@
+/ticketflow
+*.test
+*.out
+.DS_Store

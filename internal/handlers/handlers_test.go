@@ -27,8 +27,8 @@ func (s stubAuth) Login(context.Context, string, string) (*services.LoginResult,
 	return nil, s.err
 }
 func (s stubAuth) Authenticate(context.Context, string) (*models.User, error) { return nil, s.err }
-func (s stubAuth) Logout(context.Context, string) error                      { return s.err }
-func (s stubAuth) RequestPasswordReset(context.Context, string) error        { return s.err }
+func (s stubAuth) Logout(context.Context, string) error                       { return s.err }
+func (s stubAuth) RequestPasswordReset(context.Context, string) error         { return s.err }
 func (s stubAuth) ResetPassword(context.Context, string, string, string) error {
 	return s.err
 }
