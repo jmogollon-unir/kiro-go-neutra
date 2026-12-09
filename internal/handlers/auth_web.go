@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"ticketflow/internal/models"
 	"ticketflow/internal/services"
@@ -261,4 +262,45 @@ func (h *webAuth) reset(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Redirect(w, r, "/app/login?reset=1", http.StatusSeeOther)
 	}
+}
+
+// requireUser devuelve el usuario autenticado o redirige al inicio de sesión.
+func (h *webAuth) requireUser(w http.ResponseWriter, r *http.Request) (*models.User, bool) {
+	user, _, err := h.currentUser(r)
+	if err != nil {
+		h.internalError(w, err)
+		return nil, false
+	}
+	if user == nil {
+		h.clearSessionCookie(w)
+		http.Redirect(w, r, "/app/login", http.StatusSeeOther)
+		return nil, false
+	}
+	return user, true
+}
+
+// fail muestra una página de error acorde con el error de servicio.
+func (h *webAuth) fail(w http.ResponseWriter, user *models.User, err error) {
+	switch {
+	case errors.Is(err, services.ErrForbidden):
+		h.render(w, http.StatusForbidden, "error", templates.Page{
+			Title: "Acceso denegado", User: user, Error: "No tienes permiso para ver esta página.",
+		})
+	case errors.Is(err, services.ErrNotFound):
+		h.render(w, http.StatusNotFound, "error", templates.Page{
+			Title: "No encontrado", User: user, Error: "La página que buscas no existe.",
+		})
+	default:
+		h.internalError(w, err)
+	}
+}
+
+// webID lee un identificador de la ruta. Si no es válido, muestra la página 404.
+func (h *webAuth) webID(w http.ResponseWriter, r *http.Request, user *models.User, name string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	if err != nil || id <= 0 {
+		h.fail(w, user, services.ErrNotFound)
+		return 0, false
+	}
+	return id, true
 }

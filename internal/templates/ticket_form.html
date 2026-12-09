@@ -1,0 +1,83 @@
+{{define "content"}}
+{{if .Ticket}}
+<p class="meta">
+  Ticket #{{.Ticket.ID}} · {{.Ticket.OrganizationName}} · creado por {{.Ticket.CreatorName}} el {{.Ticket.CreatedAt.Format "02/01/2006 15:04"}}
+  · actualizado el {{.Ticket.UpdatedAt.Format "02/01/2006 15:04"}}
+  · {{.Ticket.Status.Label}} ·
+  {{if .Ticket.AssigneeID}}asignado a {{.Ticket.AssigneeName}}{{else}}sin asignar{{end}}
+</p>
+{{end}}
+
+{{$priority := index .Form "priority"}}
+<form method="post" action="{{if .Ticket}}/app/tickets/{{.Ticket.ID}}{{else}}/app/tickets{{end}}" novalidate>
+  {{if and (not .Ticket) .Organizations}}
+  {{$org := index .Form "organization_id"}}
+  <label for="organization_id">Organización</label>
+  <select id="organization_id" name="organization_id">
+    {{range .Organizations}}{{if .Active}}<option value="{{.ID}}"{{if eq (printf "%d" .ID) $org}} selected{{end}}>{{.Name}}</option>{{end}}{{end}}
+  </select>
+  {{with index .FieldErrors "organization_id"}}<span class="field-error">{{.}}</span>{{end}}
+  {{end}}
+
+  <label for="title">Título</label>
+  <input id="title" name="title" type="text" required maxlength="200" value="{{index .Form "title"}}">
+  {{with index .FieldErrors "title"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="description">Descripción</label>
+  <textarea id="description" name="description" rows="6" required maxlength="5000">{{index .Form "description"}}</textarea>
+  {{with index .FieldErrors "description"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="priority">Prioridad</label>
+  <select id="priority" name="priority">
+    {{range .Priorities}}<option value="{{.}}"{{if eq (printf "%s" .) $priority}} selected{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  {{with index .FieldErrors "priority"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="category">Categoría</label>
+  <input id="category" name="category" type="text" maxlength="50" placeholder="general" value="{{index .Form "category"}}">
+  {{with index .FieldErrors "category"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <label for="tags">Etiquetas (separadas por comas)</label>
+  <input id="tags" name="tags" type="text" value="{{index .Form "tags"}}">
+  {{with index .FieldErrors "tags"}}<span class="field-error">{{.}}</span>{{end}}
+
+  <button type="submit">{{if .Ticket}}Guardar cambios{{else}}Crear ticket{{end}}</button>
+</form>
+
+{{if .Ticket}}
+<section class="panel">
+  <h2>Estado</h2>
+  <form method="post" action="/app/tickets/{{.Ticket.ID}}/status">
+    <select name="status" aria-label="Estado">
+      {{$current := .Ticket.Status}}
+      {{range .StatusChoices}}<option value="{{.}}"{{if eq . $current}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+    <button type="submit">Cambiar estado</button>
+  </form>
+</section>
+
+{{if .CanAssign}}
+<section class="panel">
+  <h2>Agente asignado</h2>
+  <form method="post" action="/app/tickets/{{.Ticket.ID}}/assignee">
+    <select name="assignee_id" aria-label="Agente">
+      <option value="">Sin asignar</option>
+      {{range .Assignees}}<option value="{{.ID}}"{{if eq .ID $.CurrentAssignee}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+    <button type="submit">Guardar</button>
+  </form>
+</section>
+{{end}}
+
+{{if .CanDelete}}
+<section class="panel">
+  <h2>Eliminar</h2>
+  <form method="post" action="/app/tickets/{{.Ticket.ID}}/delete">
+    <button type="submit" class="danger">Eliminar ticket</button>
+  </form>
+</section>
+{{end}}
+{{end}}
+
+<p class="links"><a href="/app/tickets">Volver a la lista de tickets</a></p>
+{{end}}

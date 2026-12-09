@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"ticketflow/internal/models"
 )
@@ -287,5 +288,236 @@ func TestErrorPage(t *testing.T) {
 	body := renderBody(t, "error", Page{Title: "Acceso denegado", Error: "No tienes permiso"})
 	if !strings.Contains(body, "Acceso denegado") || !strings.Contains(body, "No tienes permiso") || !strings.Contains(body, `href="/app"`) {
 		t.Errorf("página de error incompleta:\n%s", body)
+	}
+}
+
+// ---------- Tickets ----------
+
+func sampleTicket() *models.Ticket {
+	assignee := int64(9)
+	return &models.Ticket{
+		ID: 42, OrganizationID: 1, OrganizationName: "Acme", Title: "VPN caída", Description: "No conecta",
+		Priority: models.PriorityUrgent, Status: models.StatusInProgress, Category: "red", Tags: []string{"vpn", "remoto"},
+		CreatorID: 3, CreatorName: "Carlos", AssigneeID: &assignee, AssigneeName: "Alicia",
+		CreatedAt: time.Date(2025, 1, 10, 9, 30, 0, 0, time.UTC), UpdatedAt: time.Date(2025, 2, 11, 18, 5, 0, 0, time.UTC),
+	}
+}
+
+func ticketsPage(p Page) Page {
+	p.Title = "Tickets"
+	if p.User == nil {
+		p.User = &models.User{ID: 1, Name: "U", Role: models.RoleAgent}
+	}
+	p.Statuses, p.Priorities = models.TicketStatuses, models.TicketPriorities
+	if p.SelectedStatus == nil {
+		p.SelectedStatus = map[models.TicketStatus]bool{}
+	}
+	if p.SelectedPriority == nil {
+		p.SelectedPriority = map[models.TicketPriority]bool{}
+	}
+	p.SortLinks = map[string]string{
+		"id": "/app/tickets?sort=id", "title": "/app/tickets?sort=title&dir=asc", "status": "/app/tickets?sort=status",
+		"priority": "/app/tickets?sort=priority", "category": "/app/tickets?sort=category",
+		"created_at": "/app/tickets?sort=created_at", "updated_at": "/app/tickets?sort=updated_at",
+	}
+	for _, f := range models.TicketSortFields {
+		p.SortOptions = append(p.SortOptions, SortOption{Value: f, Label: f})
+	}
+	return p
+}
+
+func TestTicketsPageRowsAndLinks(t *testing.T) {
+	body := renderBody(t, "tickets", ticketsPage(Page{
+		Tickets: []*models.Ticket{sampleTicket(), {ID: 43, Title: "Otro", Status: models.StatusOpen, Priority: models.PriorityLow, CreatorName: "Carlos", Tags: []string{}}},
+		Total:   2,
+		Filters: map[string]string{"sort": "created_at", "dir": "desc"},
+	}))
+	for _, want := range []string{
+		`href="/app/tickets/42"`, "VPN caída", "En progreso", `class="badge urgent"`, "Urgente", ">red<", "<span>vpn</span>", "<span>remoto</span>",
+		"Carlos", "Alicia", "10/01/2025", "11/02/2025", `href="/app/tickets/43"`, "Sin asignar", "2 ticket(s) en total",
+		`href="/app/tickets/new"`, `href="/app/tickets?sort=title&amp;dir=asc"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("falta %q", want)
+		}
+	}
+	if strings.Contains(body, "<th>Organización</th>") {
+		t.Error("la columna de organización solo es para el administrador global")
+	}
+}
+
+func TestTicketsPageFilterFormKeepsValues(t *testing.T) {
+	body := renderBody(t, "tickets", ticketsPage(Page{
+		Filters: map[string]string{
+			"q": "error vpn", "category": "Red", "tag": "vpn, remoto", "assignee_id": "9",
+			"created_from": "2025-01-01", "created_to": "2025-01-31", "sort": "priority", "dir": "asc",
+		},
+		SelectedStatus:   map[models.TicketStatus]bool{models.StatusOpen: true, models.StatusClosed: true},
+		SelectedPriority: map[models.TicketPriority]bool{models.PriorityUrgent: true},
+		Assignees:        []*models.User{{ID: 8, Name: "Ana"}, {ID: 9, Name: "Alicia"}},
+	}))
+	for _, want := range []string{
+		`method="get" action="/app/tickets"`,
+		`value="error vpn"`, `value="Red"`, `value="vpn, remoto"`, `value="2025-01-01"`, `value="2025-01-31"`,
+		`name="status" value="open" checked`, `name="status" value="closed" checked`,
+		`name="priority" value="urgent" checked`,
+		`<option value="9" selected>Alicia</option>`, `<option value="8">Ana</option>`, `<option value="none">`,
+		`<option value="priority" selected>`, `<option value="asc" selected>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("falta %q", want)
+		}
+	}
+	for _, notWant := range []string{`name="status" value="resolved" checked`, `name="priority" value="low" checked`, `<option value="desc" selected>`} {
+		if strings.Contains(body, notWant) {
+			t.Errorf("no debe aparecer %q", notWant)
+		}
+	}
+
+	none := renderBody(t, "tickets", ticketsPage(Page{Filters: map[string]string{"assignee_id": "none"}, Assignees: []*models.User{{ID: 8, Name: "Ana"}}}))
+	if !strings.Contains(none, `<option value="none" selected>`) {
+		t.Error("«sin asignar» debe quedar seleccionado")
+	}
+	if strings.Contains(renderBody(t, "tickets", ticketsPage(Page{})), `name="assignee_id"`) {
+		t.Error("sin agentes disponibles no debe mostrarse el filtro por agente")
+	}
+}
+
+func TestTicketsPageStatusCountsPagerAndEmpty(t *testing.T) {
+	body := renderBody(t, "tickets", ticketsPage(Page{
+		StatusCounts: []StatusCount{{models.StatusOpen, 5, "/app/tickets?status=open"}, {models.StatusClosed, 0, "/app/tickets?status=closed"}},
+		PrevURL:      "/app/tickets?offset=0", NextURL: "/app/tickets?offset=100&q=a%20b",
+		Filters: map[string]string{},
+	}))
+	for _, want := range []string{
+		`<a href="/app/tickets?status=open">Abierto<strong>5</strong></a>`, `<strong>0</strong>`,
+		`href="/app/tickets?offset=0"`, `href="/app/tickets?offset=100&amp;q=a%20b"`, "No hay tickets que coincidan",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("falta %q", want)
+		}
+	}
+	if strings.Contains(renderBody(t, "tickets", ticketsPage(Page{})), "Anterior") {
+		t.Error("sin paginación no se muestran enlaces")
+	}
+}
+
+func TestTicketsPageShowsOrganizationColumnForGlobalAdmin(t *testing.T) {
+	body := renderBody(t, "tickets", ticketsPage(Page{
+		User: &models.User{ID: 1, Role: models.RoleGlobalAdmin}, ShowOrganization: true, Tickets: []*models.Ticket{sampleTicket()},
+	}))
+	if !strings.Contains(body, "<th>Organización</th>") || !strings.Contains(body, "<td>Acme</td>") {
+		t.Error("falta la columna de organización")
+	}
+}
+
+func TestTicketsPageEscapesUserContent(t *testing.T) {
+	evil := `<script>alert(1)</script>`
+	tk := sampleTicket()
+	tk.Title, tk.Category, tk.CreatorName, tk.AssigneeName, tk.Tags = evil, evil, evil, evil, []string{evil}
+	body := renderBody(t, "tickets", ticketsPage(Page{
+		Tickets: []*models.Ticket{tk}, Error: evil, Filters: map[string]string{"q": `"><script>alert(2)</script>`},
+		Assignees: []*models.User{{ID: 1, Name: evil}},
+	}))
+	if strings.Contains(body, "<script>alert") {
+		t.Errorf("el HTML no escapó contenido del usuario:\n%s", body)
+	}
+}
+
+func TestTicketFormCreate(t *testing.T) {
+	body := renderBody(t, "ticket_form", Page{
+		Title: "Nuevo ticket", User: &models.User{ID: 1, Role: models.RoleCustomer, Name: "C"}, Priorities: models.TicketPriorities,
+		Form:        map[string]string{"title": "Mi título", "description": "Línea 1\nLínea 2", "priority": "high", "category": "red", "tags": "a, b"},
+		FieldErrors: map[string]string{"title": "título mal", "tags": "etiquetas mal"},
+	})
+	for _, want := range []string{
+		`action="/app/tickets"`, `value="Mi título"`, "Línea 1\nLínea 2</textarea>", `<option value="high" selected>`, `<option value="low">`,
+		`value="red"`, `value="a, b"`, "título mal", "etiquetas mal", "Crear ticket",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("falta %q", want)
+		}
+	}
+	for _, notWant := range []string{`name="organization_id"`, "/status", "/assignee", "/delete", "Guardar cambios"} {
+		if strings.Contains(body, notWant) {
+			t.Errorf("la página de creación no debe contener %q", notWant)
+		}
+	}
+
+	global := renderBody(t, "ticket_form", Page{
+		Title: "Nuevo ticket", User: &models.User{ID: 1, Role: models.RoleGlobalAdmin}, Priorities: models.TicketPriorities,
+		Organizations: []*models.Organization{{ID: 1, Name: "Acme", Active: true}, {ID: 2, Name: "Dormida", Active: false}, {ID: 3, Name: "Globex", Active: true}},
+		Form:          map[string]string{"organization_id": "3"},
+	})
+	if !strings.Contains(global, `<option value="3" selected>Globex</option>`) || !strings.Contains(global, `<option value="1">Acme</option>`) {
+		t.Error("el administrador global debe elegir la organización")
+	}
+	if strings.Contains(global, "Dormida") {
+		t.Error("las organizaciones desactivadas no se ofrecen")
+	}
+}
+
+func TestTicketFormEdit(t *testing.T) {
+	tk := sampleTicket()
+	page := Page{
+		Title: "Ticket #42", User: &models.User{ID: 1, Role: models.RoleOrgAdmin, Name: "Admin"}, Ticket: tk, Priorities: models.TicketPriorities,
+		Form:          map[string]string{"title": tk.Title, "description": tk.Description, "priority": "urgent", "category": "red", "tags": "vpn, remoto"},
+		StatusChoices: models.TicketStatuses, CanAssign: true, CanDelete: true, CurrentAssignee: 9,
+		Assignees: []*models.User{{ID: 8, Name: "Ana"}, {ID: 9, Name: "Alicia"}},
+	}
+	body := renderBody(t, "ticket_form", page)
+	for _, want := range []string{
+		"Ticket #42", "Acme", "creado por Carlos", "10/01/2025 09:30", "actualizado el 11/02/2025 18:05", "asignado a Alicia",
+		`action="/app/tickets/42"`, "Guardar cambios",
+		`action="/app/tickets/42/status"`, `<option value="in_progress" selected>`, `<option value="closed">`,
+		`action="/app/tickets/42/assignee"`, `<option value="9" selected>Alicia</option>`, `<option value="8">Ana</option>`, `<option value="">Sin asignar</option>`,
+		`action="/app/tickets/42/delete"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("falta %q", want)
+		}
+	}
+
+	page.CanAssign, page.CanDelete = false, false
+	page.StatusChoices = []models.TicketStatus{models.StatusOpen, models.StatusClosed}
+	page.User = &models.User{ID: 3, Role: models.RoleCustomer, Name: "C"}
+	customer := renderBody(t, "ticket_form", page)
+	if strings.Contains(customer, "/assignee") || strings.Contains(customer, "/delete") {
+		t.Error("un cliente no ve asignación ni eliminación")
+	}
+	if strings.Contains(customer, `<option value="resolved"`) || !strings.Contains(customer, `<option value="closed">`) {
+		t.Error("un cliente solo puede abrir o cerrar")
+	}
+
+	tk.AssigneeID, tk.AssigneeName = nil, ""
+	page.Ticket = tk
+	if !strings.Contains(renderBody(t, "ticket_form", page), "sin asignar") {
+		t.Error("un ticket sin agente debe indicarlo")
+	}
+}
+
+func TestTicketFormEscapesContent(t *testing.T) {
+	evil := `</textarea><script>alert(1)</script>`
+	tk := sampleTicket()
+	tk.Title, tk.CreatorName, tk.AssigneeName, tk.OrganizationName = evil, evil, evil, evil
+	body := renderBody(t, "ticket_form", Page{
+		Title: "x", User: &models.User{ID: 1, Role: models.RoleOrgAdmin}, Ticket: tk, Priorities: models.TicketPriorities,
+		Form: map[string]string{"title": evil, "description": evil, "category": evil, "tags": evil}, FieldErrors: map[string]string{"title": evil},
+		StatusChoices: models.TicketStatuses, CanAssign: true, Assignees: []*models.User{{ID: 1, Name: evil}},
+	})
+	if strings.Contains(body, "<script>alert") {
+		t.Errorf("el HTML no escapó contenido del usuario:\n%s", body)
+	}
+}
+
+func TestNavigationLinksToTicketsForEveryRole(t *testing.T) {
+	for _, role := range []models.Role{models.RoleGlobalAdmin, models.RoleOrgAdmin, models.RoleAgent, models.RoleCustomer} {
+		body := renderBody(t, "home", Page{Title: "x", User: &models.User{ID: 1, Name: "U", Email: "u@x.test", Role: role}})
+		if !strings.Contains(body, `href="/app/tickets"`) {
+			t.Errorf("%s no ve el enlace a Tickets", role)
+		}
+	}
+	if strings.Contains(renderBody(t, "login", Page{Title: "x"}), `href="/app/tickets"`) {
+		t.Error("un visitante no ve el enlace a Tickets")
 	}
 }

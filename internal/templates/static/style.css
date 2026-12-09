@@ -31,3 +31,22 @@ label + select { display: block; width: 100%; margin-top: .25rem; padding: .5rem
 button.danger { background: #8a1c1c; }
 .muted { color: #5b6875; font-size: .85rem; }
 .pager a { margin-right: 1rem; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .5rem 1rem; margin-bottom: 1rem; padding: 1rem; background: #f3f5f8; border-radius: .4rem; }
+.filters label { margin-top: 0; }
+.filters fieldset { border: 0; margin: 0; padding: 0; }
+.filters legend { font-size: .9rem; font-weight: 600; padding: 0; }
+.filters .check { display: inline-flex; align-items: center; gap: .25rem; margin-right: .6rem; font-weight: 400; }
+.filters .check input { width: auto; margin: 0; }
+.filters .buttons { display: flex; gap: .75rem; align-items: end; }
+.stats { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.stats a { padding: .3rem .7rem; border-radius: 1rem; background: #e3e9f2; color: #1d3557; font-size: .85rem; text-decoration: none; }
+.stats a strong { margin-left: .3rem; }
+.badge { display: inline-block; padding: .1rem .5rem; border-radius: .8rem; background: #e3e9f2; font-size: .8rem; }
+.badge.urgent { background: #8a1c1c; color: #fff; }
+.badge.high { background: #f4c7a1; }
+.tags span { display: inline-block; margin: 0 .2rem .2rem 0; padding: 0 .4rem; border-radius: .25rem; background: #eef1f5; font-size: .8rem; }
+textarea { box-sizing: border-box; width: 100%; margin-top: .25rem; padding: .5rem; border: 1px solid #b8c2cc; border-radius: .25rem; font: inherit; }
+.panel { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #e2e6ea; }
+.panel form { display: flex; gap: .5rem; align-items: end; flex-wrap: wrap; }
+.panel form label { margin: 0; }
+.meta { color: #5b6875; font-size: .85rem; }

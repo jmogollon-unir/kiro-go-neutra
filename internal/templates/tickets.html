@@ -1,0 +1,115 @@
+{{define "content"}}
+<p><a href="/app/tickets/new">Crear un ticket</a></p>
+
+{{if .StatusCounts}}
+<p class="stats" aria-label="Tickets por estado">
+  {{range .StatusCounts}}<a href="{{.URL}}">{{.Status.Label}}<strong>{{.Count}}</strong></a>{{end}}
+</p>
+{{end}}
+
+<form class="filters" method="get" action="/app/tickets">
+  <div>
+    <label for="q">Buscar en título y descripción</label>
+    <input id="q" name="q" type="search" maxlength="200" value="{{index .Filters "q"}}">
+  </div>
+  <fieldset>
+    <legend>Estado</legend>
+    {{range .Statuses}}<label class="check"><input type="checkbox" name="status" value="{{.}}"{{if index $.SelectedStatus .}} checked{{end}}>{{.Label}}</label>{{end}}
+  </fieldset>
+  <fieldset>
+    <legend>Prioridad</legend>
+    {{range .Priorities}}<label class="check"><input type="checkbox" name="priority" value="{{.}}"{{if index $.SelectedPriority .}} checked{{end}}>{{.Label}}</label>{{end}}
+  </fieldset>
+  <div>
+    <label for="category">Categoría</label>
+    <input id="category" name="category" type="text" maxlength="50" value="{{index .Filters "category"}}">
+  </div>
+  <div>
+    <label for="tag">Etiquetas (separadas por comas)</label>
+    <input id="tag" name="tag" type="text" value="{{index .Filters "tag"}}">
+  </div>
+  {{if .Assignees}}
+  <div>
+    {{$assignee := index .Filters "assignee_id"}}
+    <label for="assignee_id">Agente</label>
+    <select id="assignee_id" name="assignee_id">
+      <option value="">Todos</option>
+      <option value="none"{{if eq $assignee "none"}} selected{{end}}>Sin asignar</option>
+      {{range .Assignees}}<option value="{{.ID}}"{{if eq (printf "%d" .ID) $assignee}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </div>
+  {{end}}
+  <div>
+    <label for="created_from">Creado desde</label>
+    <input id="created_from" name="created_from" type="date" value="{{index .Filters "created_from"}}">
+  </div>
+  <div>
+    <label for="created_to">Creado hasta</label>
+    <input id="created_to" name="created_to" type="date" value="{{index .Filters "created_to"}}">
+  </div>
+  <div>
+    {{$sort := index .Filters "sort"}}
+    <label for="sort">Ordenar por</label>
+    <select id="sort" name="sort">
+      {{range .SortOptions}}<option value="{{.Value}}"{{if eq .Value $sort}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+  </div>
+  <div>
+    {{$dir := index .Filters "dir"}}
+    <label for="dir">Sentido</label>
+    <select id="dir" name="dir">
+      <option value="desc"{{if eq $dir "desc"}} selected{{end}}>Descendente</option>
+      <option value="asc"{{if eq $dir "asc"}} selected{{end}}>Ascendente</option>
+    </select>
+  </div>
+  <div class="buttons">
+    <button type="submit">Buscar</button>
+    <a href="/app/tickets">Limpiar</a>
+  </div>
+</form>
+
+<table>
+  <thead>
+    <tr>
+      <th><a href="{{index .SortLinks "id"}}">#</a></th>
+      <th><a href="{{index .SortLinks "title"}}">Título</a></th>
+      {{if .ShowOrganization}}<th>Organización</th>{{end}}
+      <th><a href="{{index .SortLinks "status"}}">Estado</a></th>
+      <th><a href="{{index .SortLinks "priority"}}">Prioridad</a></th>
+      <th><a href="{{index .SortLinks "category"}}">Categoría</a></th>
+      <th>Etiquetas</th>
+      <th>Creador</th>
+      <th>Agente</th>
+      <th><a href="{{index .SortLinks "created_at"}}">Creado</a></th>
+      <th><a href="{{index .SortLinks "updated_at"}}">Actualizado</a></th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Tickets}}
+    <tr>
+      <td>{{.ID}}</td>
+      <td><a href="/app/tickets/{{.ID}}">{{.Title}}</a></td>
+      {{if $.ShowOrganization}}<td>{{.OrganizationName}}</td>{{end}}
+      <td>{{.Status.Label}}</td>
+      <td><span class="badge {{.Priority}}">{{.Priority.Label}}</span></td>
+      <td>{{.Category}}</td>
+      <td class="tags">{{range .Tags}}<span>{{.}}</span>{{end}}</td>
+      <td>{{.CreatorName}}</td>
+      <td>{{if .AssigneeID}}{{.AssigneeName}}{{else}}<span class="muted">Sin asignar</span>{{end}}</td>
+      <td>{{.CreatedAt.Format "02/01/2006"}}</td>
+      <td>{{.UpdatedAt.Format "02/01/2006"}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="11">No hay tickets que coincidan con la búsqueda.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+<p class="muted">{{.Total}} ticket(s) en total.</p>
+
+{{if or .PrevURL .NextURL}}
+<p class="pager">
+  {{if .PrevURL}}<a href="{{.PrevURL}}">« Anterior</a>{{end}}
+  {{if .NextURL}}<a href="{{.NextURL}}">Siguiente »</a>{{end}}
+</p>
+{{end}}
+{{end}}

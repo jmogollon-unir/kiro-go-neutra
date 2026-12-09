@@ -39,6 +39,9 @@ var (
 	// ErrInvalidInvitation indica una invitación inexistente, usada, expirada o
 	// de una organización desactivada. No distingue entre estos casos.
 	ErrInvalidInvitation = errors.New("la invitación no es válida o ha expirado")
+	// ErrOrganizationRequired indica que la operación exige pertenecer a una
+	// organización y el usuario no pertenece a ninguna.
+	ErrOrganizationRequired = errors.New("debes pertenecer a una organización para crear tickets")
 	// ErrMailFailed indica que no se pudo enviar el correo de invitación.
 	ErrMailFailed = errors.New("no se pudo enviar el correo")
 )

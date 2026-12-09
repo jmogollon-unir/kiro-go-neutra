@@ -92,6 +92,8 @@ func writeServiceError(w http.ResponseWriter, log *slog.Logger, err error) {
 		writeError(w, http.StatusConflict, "self_modification", err.Error(), nil)
 	case errors.Is(err, services.ErrInvalidInvitation):
 		writeError(w, http.StatusBadRequest, "invalid_invitation", err.Error(), nil)
+	case errors.Is(err, services.ErrOrganizationRequired):
+		writeError(w, http.StatusForbidden, "organization_required", err.Error(), nil)
 	case errors.Is(err, services.ErrMailFailed):
 		writeError(w, http.StatusBadGateway, "mail_failed", err.Error(), nil)
 	default:

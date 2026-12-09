@@ -22,6 +22,20 @@ var staticFiles embed.FS
 var pages = []string{
 	"login", "register", "forgot_password", "reset_password", "home",
 	"organizations", "users", "invite", "accept_invitation", "error",
+	"tickets", "ticket_form",
+}
+
+// StatusCount es el número de tickets de un estado, con el enlace al listado filtrado.
+type StatusCount struct {
+	Status models.TicketStatus
+	Count  int
+	URL    string
+}
+
+// SortOption es un campo por el que se puede ordenar el listado de tickets.
+type SortOption struct {
+	Value string
+	Label string
 }
 
 // Page son los datos de todas las plantillas. Cada página usa solo los campos que le interesan.
@@ -49,6 +63,31 @@ type Page struct {
 	// Invitation y Token se usan en la página de aceptación de invitaciones.
 	Invitation *models.InvitationInfo
 	Token      string
+
+	// Tickets.
+	Tickets    []*models.Ticket
+	Ticket     *models.Ticket
+	Priorities []models.TicketPriority
+	Statuses   []models.TicketStatus
+	// StatusChoices son los estados a los que el usuario puede cambiar el ticket.
+	StatusChoices []models.TicketStatus
+	// Filters son los valores del formulario de búsqueda tal y como llegaron.
+	Filters          map[string]string
+	SelectedStatus   map[models.TicketStatus]bool
+	SelectedPriority map[models.TicketPriority]bool
+	StatusCounts     []StatusCount
+	SortOptions      []SortOption
+	// SortLinks son los enlaces de las cabeceras de columna, por campo.
+	SortLinks map[string]string
+	// Assignees son los agentes a los que se puede asignar o por los que se puede filtrar.
+	Assignees []*models.User
+	// CurrentAssignee es el agente asignado al ticket que se edita (0 si no hay).
+	CurrentAssignee  int64
+	CanAssign        bool
+	CanDelete        bool
+	ShowOrganization bool
+	PrevURL          string
+	NextURL          string
 
 	// Paginación.
 	Total      int

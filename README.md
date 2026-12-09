@@ -9,6 +9,7 @@ API REST JSON bajo `/api/v1` y panel web renderizado en servidor bajo `/app`.
 |---|---|
 | 1. Autenticación y sesiones | Completo |
 | 2. Organizaciones, usuarios y roles | Completo |
+| 3. Gestión de tickets | Completo |
 
 ## Pila tecnológica y dependencias
 
@@ -26,6 +27,7 @@ Decisiones para no añadir más dependencias:
 | Enrutado | `http.ServeMux` con métodos y comodines. |
 | Logging | `log/slog`. |
 | Listados paginados | Tipo genérico `models.Page[T]`. |
+| Búsqueda de texto | `LIKE` parametrizado sobre una columna en minúsculas (sin FTS ni dependencias). |
 
 ## Arquitectura
 
@@ -34,9 +36,9 @@ cmd/ticketflow/            Punto de entrada: configuración, servidor y apagado 
 internal/
   config/                  Variables de entorno -> Config
   database/                Apertura de SQLite en memoria y migraciones (migrations/*.sql)
-  models/                  Entidades: User, Role, Organization, Invitation, Session, PasswordReset
+  models/                  Entidades: User, Role, Organization, Invitation, Ticket, Session, PasswordReset
   repositories/            Acceso a datos con database/sql
-  services/                Lógica de negocio y autorización (AuthService, OrganizationService, MembershipService)
+  services/                Lógica de negocio y autorización (AuthService, OrganizationService, MembershipService, TicketService)
   handlers/                API JSON (/api/v1), panel web (/app), middleware y router
   templates/               Plantillas html/template y CSS embebidos
   mailer/                  Interfaz Mailer y MemoryMailer
@@ -89,6 +91,8 @@ La base de datos vive en la memoria del proceso: al reiniciar se pierden todos l
 | `agente.globex@ticketflow.test` | `Globex-Agente-2024` | `agent` | Globex Industrial |
 | `cliente.globex@ticketflow.test` | `Globex-Cliente-2024` | `customer` | Globex Industrial |
 
+`tickets.json` define 12 tickets (8 de Acme y 4 de Globex) con distintos estados, prioridades, categorías, etiquetas, agentes y fechas de creación, para probar filtros y orden. Cada ticket indica la organización por nombre y el creador y el agente por correo. Los acentos y las mayúsculas están ahí a propósito (por ejemplo «Óscar Núñez» o «facturación»).
+
 Son datos de prueba públicos. Desactiva su carga (`TICKETFLOW_LOAD_FIXTURES=false`) en cualquier entorno expuesto.
 
 ## Roles y permisos
@@ -97,8 +101,8 @@ Son datos de prueba públicos. Desactiva su carga (`TICKETFLOW_LOAD_FIXTURES=fal
 |---|---|---|---|
 | Administrador global | `global_admin` | No | Crear, consultar y desactivar organizaciones. Gestionar los usuarios de **todas** las organizaciones. |
 | Administrador de organización | `org_admin` | Sí (obligatorio) | Gestionar los usuarios de **su** organización. |
-| Agente de soporte | `agent` | Sí (obligatorio) | Sin permisos de gestión. Los módulos de incidencias le darán los suyos. |
-| Cliente | `customer` | Opcional | Sin permisos de gestión. Los clientes autorregistrados no tienen organización. |
+| Agente de soporte | `agent` | Sí (obligatorio) | Sin gestión de usuarios. Ve y gestiona todos los tickets de su organización, salvo eliminarlos. |
+| Cliente | `customer` | Opcional | Sin gestión de usuarios. Ve solo los tickets que creó. Los clientes autorregistrados no tienen organización y no pueden crear tickets. |
 
 La coherencia entre rol y organización se exige en el servicio y también en la base de datos (restricción `CHECK` de la tabla `users`).
 
@@ -179,6 +183,80 @@ curl -s -X POST localhost:8080/api/v1/invitations/accept \
   -d '{"token":"<TOKEN_DE_LA_INVITACION>","name":"Nora Nueva","password":"una-clave-larga"}'
 ```
 
+## Tickets (módulo 3)
+
+Cada ticket pertenece a una organización y tiene `title`, `description`, `priority` (`low`, `medium`, `high`, `urgent`), `status` (`open`, `in_progress`, `on_hold`, `resolved`, `closed`), `category`, `tags`, creador, agente asignado y fechas de creación y actualización.
+
+```json
+{"id": 4, "organization_id": 1, "organization_name": "Acme Soporte", "title": "...", "description": "...",
+ "priority": "urgent", "status": "in_progress", "category": "software", "tags": ["facturación", "producción"],
+ "creator_id": 4, "creator_name": "Carlos Cliente", "assignee_id": 2, "assignee_name": "Oscar ...",
+ "created_at": "2025-02-01T14:45:00Z", "updated_at": "2025-02-01T14:45:00Z"}
+```
+
+### Endpoints
+
+| Método y ruta | Éxito | Errores |
+|---|---|---|
+| `POST /api/v1/tickets` | `201` + ticket | `403 organization_required`, `404`, `409 organization_inactive`, `422` |
+| `GET /api/v1/tickets` | `200` + página | `400 invalid_query`, `404` |
+| `GET /api/v1/tickets/stats` | `200` + recuento por estado | `400 invalid_query`, `404` |
+| `GET /api/v1/tickets/{id}` | `200` + ticket | `404` |
+| `PATCH /api/v1/tickets/{id}` | `200` + ticket | `403`, `404`, `422` |
+| `PUT /api/v1/tickets/{id}/status` `{"status"}` | `200` + ticket | `403`, `404`, `422` |
+| `PUT /api/v1/tickets/{id}/assignee` `{"assignee_id"}` | `200` + ticket | `403`, `404`, `422` |
+| `DELETE /api/v1/tickets/{id}/assignee` | `200` + ticket | `403`, `404` |
+| `DELETE /api/v1/tickets/{id}` | `204` | `403`, `404` |
+
+**Crear.** Cuerpo `{"title", "description", "priority"?, "category"?, "tags"?, "organization_id"?}`. La prioridad por defecto es `medium` y la categoría `general`. El ticket nace `open`, sin agente y con el usuario como creador. `organization_id` es obligatorio solo para el administrador global; los demás crean siempre en su organización (indicar otra devuelve `404`). Estado, creador, agente y fechas no se pueden enviar (`400`).
+
+**Actualizar.** `PATCH` es parcial: solo cambian los campos presentes (`title`, `description`, `priority`, `category`, `tags`). Una lista `tags` vacía borra las etiquetas. Hace falta al menos un campo. El cambio es todo o nada.
+
+**Asignar.** El agente debe ser un agente o administrador de organización, activo y de la **organización del ticket**. Para quitarlo se usa `DELETE`, no `{"assignee_id": null}`, de modo que un cuerpo incompleto no desasigna por accidente.
+
+### Listado: búsqueda, filtros, orden y paginación
+
+Todos los parámetros son opcionales y se combinan con AND. Se rechazan (`400 invalid_query`, con el parámetro en `error.fields`) los parámetros desconocidos, los valores mal formados y los parámetros repetidos que no admiten repetirse.
+
+| Parámetro | Descripción |
+|---|---|
+| `q` | Texto libre. Cada palabra debe aparecer en el título o la descripción, sin distinguir mayúsculas (también con letras no ASCII: `ÓSCAR` encuentra «Óscar»). Los acentos sí cuentan. Máximo 10 palabras. |
+| `status`, `priority` | Uno o varios valores, repitiendo el parámetro o separados por comas. El ticket debe tener alguno de ellos. |
+| `category` | Categoría exacta, sin distinguir mayúsculas. |
+| `tag` | Una o varias etiquetas (repetido o separado por comas). El ticket debe tenerlas **todas**. Se normalizan a minúsculas. |
+| `assignee_id` | Identificador del agente, o `none` para los tickets sin asignar. |
+| `created_from`, `created_to`, `updated_from`, `updated_to` | Rango de fechas **inclusivo**. Admiten `AAAA-MM-DD` (los límites `*_to` incluyen todo el día, en UTC) o un instante RFC 3339. |
+| `organization_id` | Solo el administrador global puede elegir; el resto solo puede indicar la suya (otra devuelve `404`). |
+| `sort` | Campo de ordenación: `id`, `title`, `description`, `priority`, `status`, `category`, `organization_id`, `creator_id`, `assignee_id`, `created_at` o `updated_at`. Por defecto `created_at`. |
+| `dir` | `asc` o `desc`. Por defecto `desc` si no se indica `sort` y `asc` si se indica. |
+| `limit`, `offset` | Paginación. `limit` vale 50 por defecto y 200 como máximo. |
+
+La prioridad y el estado se ordenan por gravedad y por flujo de trabajo, no alfabéticamente (`low < medium < high < urgent`; `open < in_progress < on_hold < resolved < closed`). El orden es estable: los empates se resuelven por `id` en el mismo sentido, así que las páginas no repiten ni saltan tickets.
+
+La respuesta es `{"items": [...], "total": n, "limit": n, "offset": n}`; `total` cuenta los tickets que cumplen los filtros, no solo los de la página.
+
+```sh
+curl -s "localhost:8080/api/v1/tickets?q=vpn&status=open,in_progress&priority=high,urgent&created_from=2025-01-01&sort=priority&dir=desc&limit=20" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### Recuento por estado
+
+`GET /api/v1/tickets/stats` devuelve `{"total": n, "by_status": {"open": n, "in_progress": n, "on_hold": n, "resolved": n, "closed": n}}`, con los cinco estados aunque valgan 0. Respeta el ámbito del usuario y acepta los mismos filtros que el listado, salvo `status`, `sort`, `dir`, `limit` y `offset`, que ignora. Así se puede pedir, por ejemplo, el recuento de los tickets urgentes o de un agente.
+
+### Quién puede hacer qué
+
+| Operación | Administrador global | Administrador de organización | Agente | Cliente |
+|---|---|---|---|---|
+| Ver y listar | Todos | Los de su organización | Los de su organización | **Solo los que creó** |
+| Crear | En la organización que elija | En la suya | En la suya | En la suya (si tiene) |
+| Editar título, descripción, prioridad, categoría y etiquetas | Sí | Sí | Sí | Solo los suyos |
+| Cambiar estado | A cualquiera | A cualquiera | A cualquiera | Solo `open` y `closed`, en los suyos |
+| Asignar y quitar agente | Sí | Sí | Sí | No (`403`) |
+| Eliminar | Sí | Sí | No (`403`) | No (`403`) |
+
+Un ticket que existe pero queda fuera del ámbito del usuario devuelve `404`, igual que uno inexistente. El `403` se reserva para quien ve el ticket pero no puede hacer esa operación.
+
 ## Panel web
 
 | Ruta | Quién | Descripción |
@@ -192,6 +270,10 @@ curl -s -X POST localhost:8080/api/v1/invitations/accept \
 | `POST /app/organizations/{orgID}/users/{userID}/role`, `/deactivate`, `/reactivate` | administradores | Acciones de la lista de usuarios. |
 | `GET, POST /app/organizations` | administrador global | Lista de organizaciones y alta de una nueva. |
 | `POST /app/organizations/{orgID}/deactivate` | administrador global | Desactiva la organización. |
+| `GET /app/tickets` | sesión | **Lista de tickets** con formulario de búsqueda y filtros (texto, estados, prioridades, categoría, etiquetas, agente, fechas, orden y sentido), recuento por estado y cabeceras de columna que ordenan. |
+| `GET /app/tickets/new`, `POST /app/tickets` | sesión | **Creación de tickets.** El administrador global elige la organización. |
+| `GET /app/tickets/{id}`, `POST /app/tickets/{id}` | sesión | **Edición**, con los formularios de estado, agente y eliminación según el rol. |
+| `POST /app/tickets/{id}/status`, `/assignee`, `/delete` | sesión | Cambiar estado, asignar o quitar agente, y eliminar. |
 | `GET, POST /app/invitations/accept?token=...` | público | Página a la que lleva el enlace del correo: muestra la organización y el rol y pide nombre y contraseña. |
 
 El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=/app`) con el mismo token de acceso. La API solo acepta el token en la cabecera `Authorization` e ignora la cookie. Las acciones del panel redirigen a la lista con un aviso (`?notice=...`, `?error=...`); solo se aceptan claves de una lista fija, de modo que la URL no puede inyectar texto en la página.
@@ -221,6 +303,17 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 - **Fallo de envío al invitar.** Se responde `502 mail_failed` (a diferencia de la recuperación de contraseña, aquí quien invita es un administrador autenticado y no hay nada que ocultar). La invitación queda guardada; volver a invitar la reemplaza.
 - **Esquema.** `002_organizations.sql` añade `organization_id` y `active` a `users`, y las tablas `organizations` e `invitations`. El nombre de la organización usa `COLLATE NOCASE`.
 
+### Tickets (módulo 3)
+
+- **El criterio de ordenación nunca llega al SQL.** El texto de `sort` se usa solo como clave de una lista cerrada (`ticketSortSQL`) que contiene las expresiones SQL. Un valor que no esté en ella devuelve `400` y no se ejecuta ninguna consulta. `dir` solo puede ser `asc` o `desc`.
+- **Todos los valores van como parámetros.** Texto, categoría, etiquetas, fechas e identificadores no se concatenan en el SQL; solo se construyen fragmentos fijos (`AND`, `IN (?, ?)`). En la búsqueda se escapan además `%`, `_` y `\`, para que se busquen literalmente.
+- **Búsqueda sin distinguir mayúsculas, también con letras no ASCII.** El `LIKE` de SQLite solo ignora mayúsculas ASCII, así que título y descripción se guardan además en una columna `search_text` en minúsculas (según Unicode) que mantiene el repositorio. La consulta se pasa a minúsculas igual. No ignora los acentos (`sesion` no encuentra «sesión»).
+- **Actualizaciones que no se pisan.** `Update` lee y escribe en una transacción, de modo que dos peticiones que cambian campos distintos (una el título y otra la descripción) se aplican las dos.
+- **El ámbito se aplica en el servicio, antes de filtrar.** Primero se calcula qué puede ver el usuario (organización y, para clientes, creador) y los filtros del cliente solo reducen ese conjunto, nunca lo amplían.
+- **Etiquetas.** Hasta 10 por ticket, de 1 a 30 caracteres: letras (también con acentos), números, `-`, `_` y `.`. Se guardan en minúsculas y sin duplicados.
+- **Eliminar es definitivo.** Borra el ticket y sus etiquetas; no hay papelera.
+- **El panel reutiliza el servicio de la API.** La lista, los filtros y los permisos son los mismos. Lo que escribe el usuario se escapa en las plantillas (título, descripción, etiquetas, nombres) y los avisos de las redirecciones salen de listas fijas.
+
 ## Limitaciones conocidas
 
 - Solo se puede invitar a correos **sin cuenta**. Un cliente que se autorregistró no puede ser invitado después a una organización (responde `409 email_taken`); hacerlo exigiría confirmar su identidad al unir la cuenta existente.
@@ -230,6 +323,10 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 - El registro responde `409` cuando el correo ya existe, y la invitación hace lo mismo, por lo que ambos permiten saber qué correos tienen cuenta. En la invitación solo lo ve un administrador autenticado.
 - No hay límite de peticiones por IP en el inicio de sesión. Solo se limitan los intentos del código de recuperación.
 - Un `404` o un `405` de una ruta inexistente de la API devuelve el texto plano de `net/http`, no JSON.
+- No hay comentarios, historial de cambios ni adjuntos en los tickets, ni notificaciones por correo al asignarlos o cambiar su estado. Tampoco hay reglas de transición entre estados: el personal puede pasar de cualquier estado a cualquier otro.
+- Al desactivar a un agente o degradarlo, sus tickets asignados siguen a su nombre hasta que alguien los reasigne; ya no se le podrán asignar nuevos.
+- La búsqueda de texto recorre la tabla (`LIKE '%...%'`). Es suficiente para el volumen de esta aplicación en memoria, pero no escalaría a millones de tickets sin un índice de texto completo.
+- Las categorías son texto libre, no una lista administrada: «Red» y «red» se tratan como la misma al filtrar, pero «Redes» es otra.
 - El binario usa `MemoryMailer`: no sale ningún correo real. Para probar a mano las invitaciones y la recuperación, arranca con `TICKETFLOW_LOG_MAILS=true` y copia el enlace o el código del log.
 
 ## Pruebas
@@ -237,7 +334,7 @@ El panel usa una cookie `ticketflow_session` (`HttpOnly`, `SameSite=Lax`, `Path=
 `go test ./...` ejecuta pruebas de todas las capas con bases de datos en memoria independientes:
 
 - `security`, `config`, `mailer`, `database`, `models`: unitarias.
-- `repositories`: contra SQLite real (unicidad, expiración, cascadas, restricciones de rol y organización, paginación, atomicidad de los cambios de contraseña y de la aceptación de invitaciones).
-- `services`: matrices de permisos por rol y organización, flujos completos de invitación, cambio de rol y desactivación con un reloj simulado para comprobar la caducidad, y uso concurrente de códigos e invitaciones.
+- `repositories`: contra SQLite real (unicidad, expiración, cascadas, restricciones de rol y organización, paginación, atomicidad de los cambios de contraseña y de la aceptación de invitaciones). Para los tickets: cada filtro por separado y combinados, comodines `%` y `_` literales, búsqueda con mayúsculas no ASCII, rangos de fechas inclusivos, cada campo de orden en ambos sentidos, orden estable al paginar, intentos de inyección SQL en `sort`, texto, categoría y etiquetas, e integridad del índice de búsqueda al editar.
+- `services`: matriz de permisos de los tickets por rol, organización y propiedad (ver, listar, crear, editar, cambiar estado, asignar, eliminar), validación de campos y consultas, y recuentos por estado. Además, matrices de permisos por rol y organización, flujos completos de invitación, cambio de rol y desactivación con un reloj simulado para comprobar la caducidad, y uso concurrente de códigos e invitaciones.
 - `handlers` y `templates`: traducción de errores a HTTP, rutas protegidas, parámetros de paginación, escape de HTML y navegación según el rol.
-- `app`: pruebas de extremo a extremo con un servidor HTTP real, los fixtures reales y el correo en memoria, tanto para la API como para el panel web (con cookies y peticiones entre orígenes).
+- `app`: pruebas de extremo a extremo con un servidor HTTP real, los fixtures reales y el correo en memoria, tanto para la API como para el panel web (con cookies y peticiones entre orígenes). Para los tickets comprueban, con los 12 tickets de los fixtures, qué ve cada rol, cada filtro y el orden resultante de cada campo, la paginación, el recuento por estado, cada operación y sus permisos, los errores de consulta y el escape de contenido guardado en el panel.

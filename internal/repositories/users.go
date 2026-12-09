@@ -138,6 +138,29 @@ func (r *UserRepository) ListByOrganization(ctx context.Context, orgID int64, li
 	return users, total, nil
 }
 
+// ListAssignable devuelve los usuarios activos de la organización que pueden
+// tener tickets asignados (agentes y administradores de organización),
+// ordenados por nombre.
+func (r *UserRepository) ListAssignable(ctx context.Context, orgID int64) ([]*models.User, error) {
+	rows, err := r.db.QueryContext(ctx,
+		userSelect+` WHERE u.organization_id = ? AND u.active = 1 AND u.role IN ('agent', 'org_admin')
+		 ORDER BY u.name COLLATE NOCASE, u.id`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("listar agentes: %w", err)
+	}
+	defer rows.Close()
+
+	users := []*models.User{}
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, fmt.Errorf("leer usuario: %w", err)
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
 // UpdateRole cambia el rol de un usuario. Devuelve ErrNotFound si no existe.
 func (r *UserRepository) UpdateRole(ctx context.Context, id int64, role models.Role) error {
 	res, err := r.db.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, string(role), id)

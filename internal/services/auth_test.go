@@ -48,6 +48,7 @@ type env struct {
 	svc      *AuthService
 	orgs     *OrganizationService
 	members  *MembershipService
+	tickets  *TicketService
 	orgRepo  *repositories.OrganizationRepository
 	mail     *mailer.MemoryMailer
 	clock    *fakeClock
@@ -86,6 +87,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.orgs = NewOrganizationService(orgRepo, e.clock.Now)
+	e.tickets = NewTicketService(repositories.NewTicketRepository(db), e.users, orgRepo, e.clock.Now)
 	e.members, err = NewMembershipService(e.users, orgRepo, repositories.NewInvitationRepository(db), hasher, e.mail,
 		MembershipOptions{
 			BaseURL:       "https://tickets.example.com",

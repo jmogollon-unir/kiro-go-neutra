@@ -31,6 +31,8 @@ type App struct {
 	// Organizations y Members son los servicios de organizaciones y de usuarios.
 	Organizations *services.OrganizationService
 	Members       *services.MembershipService
+	// Tickets es el servicio de tickets.
+	Tickets *services.TicketService
 
 	db *sql.DB
 }
@@ -87,8 +89,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 		return nil, err
 	}
 
+	ticketSvc := services.NewTicketService(repositories.NewTicketRepository(db), userRepo, orgRepo, nil)
+
 	if cfg.LoadFixtures {
-		if err := seed.Load(ctx, os.DirFS(cfg.FixturesDir), orgSvc, authSvc); err != nil {
+		if err := seed.Load(ctx, os.DirFS(cfg.FixturesDir), orgSvc, authSvc, ticketSvc); err != nil {
 			return nil, err
 		}
 	}
@@ -105,6 +109,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 		Auth:         authSvc,
 		Orgs:         orgSvc,
 		Members:      memberSvc,
+		Tickets:      ticketSvc,
 		Renderer:     renderer,
 		Static:       static,
 		Logger:       logger,
@@ -115,7 +120,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, mail maile
 	}
 
 	ok = true
-	return &App{Handler: handler, Auth: authSvc, Organizations: orgSvc, Members: memberSvc, db: db}, nil
+	return &App{Handler: handler, Auth: authSvc, Organizations: orgSvc, Members: memberSvc, Tickets: ticketSvc, db: db}, nil
 }
 
 // Close libera la base de datos.

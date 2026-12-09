@@ -43,7 +43,10 @@ func (s stubOrgs) Get(context.Context, *models.User, int64) (*models.Organizatio
 	return nil, s.err
 }
 func (s stubOrgs) List(context.Context, *models.User, int, int) (*models.Page[*models.Organization], error) {
-	return nil, s.err
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &models.Page[*models.Organization]{Items: []*models.Organization{}}, nil
 }
 func (s stubOrgs) Deactivate(context.Context, *models.User, int64) (*models.Organization, error) {
 	return nil, s.err
@@ -76,6 +79,38 @@ func (s stubMembers) AcceptInvitation(context.Context, string, string, string) (
 	return nil, s.err
 }
 
+// stubTickets devuelve el mismo error en todas las operaciones.
+type stubTickets struct{ err error }
+
+func (s stubTickets) Create(context.Context, *models.User, services.CreateTicketInput) (*models.Ticket, error) {
+	return nil, s.err
+}
+func (s stubTickets) Get(context.Context, *models.User, int64) (*models.Ticket, error) {
+	return nil, s.err
+}
+func (s stubTickets) List(context.Context, *models.User, services.TicketQuery) (*models.Page[*models.Ticket], error) {
+	return nil, s.err
+}
+func (s stubTickets) Stats(context.Context, *models.User, services.TicketQuery) (*models.TicketStats, error) {
+	return nil, s.err
+}
+func (s stubTickets) Update(context.Context, *models.User, int64, services.UpdateTicketInput) (*models.Ticket, error) {
+	return nil, s.err
+}
+func (s stubTickets) ChangeStatus(context.Context, *models.User, int64, models.TicketStatus) (*models.Ticket, error) {
+	return nil, s.err
+}
+func (s stubTickets) Assign(context.Context, *models.User, int64, int64) (*models.Ticket, error) {
+	return nil, s.err
+}
+func (s stubTickets) Unassign(context.Context, *models.User, int64) (*models.Ticket, error) {
+	return nil, s.err
+}
+func (s stubTickets) Delete(context.Context, *models.User, int64) error { return s.err }
+func (s stubTickets) AssignableAgents(context.Context, *models.User, int64) ([]*models.User, error) {
+	return nil, s.err
+}
+
 func newRouter(t *testing.T, auth AuthService) (http.Handler, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
@@ -92,7 +127,7 @@ func newRouter(t *testing.T, auth AuthService) (http.Handler, *bytes.Buffer) {
 		adminErr = sa.err
 	}
 	h, err := NewRouter(Deps{
-		Auth: auth, Orgs: stubOrgs{err: adminErr}, Members: stubMembers{err: adminErr}, Renderer: renderer, Static: static,
+		Auth: auth, Orgs: stubOrgs{err: adminErr}, Members: stubMembers{err: adminErr}, Tickets: stubTickets{err: adminErr}, Renderer: renderer, Static: static,
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	})
 	if err != nil {
@@ -314,6 +349,17 @@ func (m *recMembers) ListUsers(_ context.Context, _ *models.User, _ int64, limit
 
 func adminRouter(t *testing.T, orgs OrganizationService, members MembershipService) http.Handler {
 	t.Helper()
+	return fullRouter(t, orgs, members, stubTickets{})
+}
+
+// routerWithTickets crea un router cuyo usuario autenticado es un administrador global.
+func routerWithTickets(t *testing.T, tk TicketService) http.Handler {
+	t.Helper()
+	return fullRouter(t, stubOrgs{}, stubMembers{}, tk)
+}
+
+func fullRouter(t *testing.T, orgs OrganizationService, members MembershipService, tk TicketService) http.Handler {
+	t.Helper()
 	renderer, err := templates.New()
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +367,7 @@ func adminRouter(t *testing.T, orgs OrganizationService, members MembershipServi
 	static, _ := templates.Static()
 	h, err := NewRouter(Deps{
 		Auth: userAuth{user: &models.User{ID: 1, Role: models.RoleGlobalAdmin, Active: true, OrganizationActive: true}},
-		Orgs: orgs, Members: members, Renderer: renderer, Static: static,
+		Orgs: orgs, Members: members, Tickets: tk, Renderer: renderer, Static: static,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {

@@ -11,6 +11,7 @@
     <a class="brand" href="/app">TicketFlow</a>
     {{if .User}}
     <nav>
+      <a href="/app/tickets">Tickets</a>
       {{if .User.IsGlobalAdmin}}<a href="/app/organizations">Organizaciones</a>{{end}}
       {{if .User.CanManageUsers}}<a href="/app/users">Usuarios</a>{{end}}
     </nav>
@@ -20,7 +21,7 @@
     </form>
     {{end}}
   </header>
-  <main class="card{{if or .Members .Organizations}} wide{{end}}">
+  <main class="card{{if or .Members .Organizations .Tickets .Ticket}} wide{{end}}">
     <h1>{{.Title}}</h1>
     {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}

@@ -1,0 +1,142 @@
+[
+  {
+    "organization": "Acme Soporte",
+    "title": "No puedo conectarme a la VPN",
+    "description": "Desde esta mañana la VPN corporativa rechaza mis credenciales. Funcionaba bien ayer por la tarde.",
+    "priority": "high",
+    "status": "open",
+    "category": "red",
+    "tags": ["vpn", "remoto"],
+    "creator": "cliente@ticketflow.test",
+    "created_at": "2025-01-10T09:30:00Z"
+  },
+  {
+    "organization": "Acme Soporte",
+    "title": "Impresora de planta 2 atascada",
+    "description": "La impresora multifunción de la segunda planta marca un atasco de papel que no existe.",
+    "priority": "low",
+    "status": "in_progress",
+    "category": "hardware",
+    "tags": ["impresora"],
+    "creator": "cliente@ticketflow.test",
+    "assignee": "agente@ticketflow.test",
+    "created_at": "2025-01-12T11:00:00Z"
+  },
+  {
+    "organization": "Acme Soporte",
+    "title": "Acceso a la carpeta compartida de Finanzas",
+    "description": "El equipo de contabilidad necesita permisos de lectura sobre la carpeta de Finanzas del servidor de archivos.",
+    "priority": "medium",
+    "status": "on_hold",
+    "category": "accesos",
+    "tags": ["permisos", "finanzas"],
+    "creator": "agente@ticketflow.test",
+    "assignee": "agente@ticketflow.test",
+    "created_at": "2025-01-15T08:15:00Z"
+  },
+  {
+    "organization": "Acme Soporte",
+    "title": "Error 500 en el portal de facturación",
+    "description": "Al emitir una factura con más de 50 líneas el portal devuelve un error 500. Afecta a producción.",
+    "priority": "urgent",
+    "status": "in_progress",
+    "category": "software",
+    "tags": ["facturación", "producción"],
+    "creator": "cliente@ticketflow.test",
+    "assignee": "orgadmin@ticketflow.test",
+    "created_at": "2025-02-01T14:45:00Z"
+  },
+  {
+    "organization": "Acme Soporte",
+    "title": "Sesión caducada constantemente en la aplicación",
+    "description": "La aplicación de pedidos cierra mi sesión cada pocos minutos y tengo que volver a identificarme.",
+    "priority": "medium",
+    "status": "resolved",
+    "category": "software",
+    "tags": ["sesión", "login"],
+    "creator": "cliente@ticketflow.test",
+    "assignee": "agente@ticketflow.test",
+    "created_at": "2025-02-03T10:20:00Z"
+  },
+  {
+    "organization": "Acme Soporte",
+    "title": "Alta de nuevo empleado: Óscar Núñez",
+    "description": "Crear cuenta de correo, usuario de dominio y acceso al CRM para Óscar Núñez, que se incorpora el lunes.",
+    "priority": "medium",
+    "status": "closed",
+    "category": "accesos",
+    "tags": ["altas"],
+    "creator": "orgadmin@ticketflow.test",
+    "assignee": "agente@ticketflow.test",
+    "created_at": "2025-02-10T09:00:00Z"
+  },
+  {
+    "organization": "Acme Soporte",
+    "title": "El correo no sincroniza en el móvil",
+    "description": "El correo corporativo dejó de sincronizarse en los teléfonos tras el cambio de contraseña.",
+    "priority": "low",
+    "status": "open",
+    "category": "correo",
+    "tags": ["móvil", "correo"],
+    "creator": "agente@ticketflow.test",
+    "created_at": "2025-03-01T16:10:00Z"
+  },
+  {
+    "organization": "Acme Soporte",
+    "title": "Portátil con la pantalla rota",
+    "description": "Se me cayó el portátil de empresa y la pantalla se ha roto. Necesito un equipo de sustitución.",
+    "priority": "high",
+    "status": "open",
+    "category": "hardware",
+    "tags": ["portátil", "garantía"],
+    "creator": "cliente@ticketflow.test",
+    "created_at": "2025-03-05T12:00:00Z"
+  },
+  {
+    "organization": "Globex Industrial",
+    "title": "Servidor de archivos sin espacio",
+    "description": "El servidor de archivos de la planta tiene el disco al 99 % y los usuarios no pueden guardar documentos.",
+    "priority": "high",
+    "status": "open",
+    "category": "infraestructura",
+    "tags": ["almacenamiento"],
+    "creator": "cliente.globex@ticketflow.test",
+    "assignee": "agente.globex@ticketflow.test",
+    "created_at": "2025-01-20T07:50:00Z"
+  },
+  {
+    "organization": "Globex Industrial",
+    "title": "Wi-Fi lento en la sala de reuniones",
+    "description": "La conexión inalámbrica de la sala de reuniones grande va muy lenta durante las videollamadas.",
+    "priority": "low",
+    "status": "in_progress",
+    "category": "red",
+    "tags": ["wifi"],
+    "creator": "cliente.globex@ticketflow.test",
+    "assignee": "orgadmin.globex@ticketflow.test",
+    "created_at": "2025-02-14T13:25:00Z"
+  },
+  {
+    "organization": "Globex Industrial",
+    "title": "Copia de seguridad fallida",
+    "description": "La copia de seguridad nocturna de la base de datos lleva tres días fallando con un error de permisos.",
+    "priority": "urgent",
+    "status": "open",
+    "category": "infraestructura",
+    "tags": ["backup", "producción"],
+    "creator": "orgadmin.globex@ticketflow.test",
+    "created_at": "2025-03-02T06:30:00Z"
+  },
+  {
+    "organization": "Globex Industrial",
+    "title": "Renovación de licencias de Office",
+    "description": "Las licencias de Office caducan a final de mes y hay que renovarlas para 40 puestos.",
+    "priority": "medium",
+    "status": "resolved",
+    "category": "software",
+    "tags": ["licencias"],
+    "creator": "agente.globex@ticketflow.test",
+    "assignee": "agente.globex@ticketflow.test",
+    "created_at": "2025-03-08T09:40:00Z"
+  }
+]

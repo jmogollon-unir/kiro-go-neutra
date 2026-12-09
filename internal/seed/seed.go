@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"ticketflow/internal/models"
 	"ticketflow/internal/services"
@@ -22,6 +23,25 @@ type UserCreator interface {
 	CreateUser(ctx context.Context, in services.CreateUserInput) (*models.User, error)
 }
 
+// TicketImporter crea tickets con un estado, creador y fecha concretos. Lo
+// implementa services.TicketService.
+type TicketImporter interface {
+	ImportTicket(ctx context.Context, in services.ImportTicketInput) (*models.Ticket, error)
+}
+
+type ticketFixture struct {
+	Organization string                `json:"organization"`
+	Title        string                `json:"title"`
+	Description  string                `json:"description"`
+	Priority     models.TicketPriority `json:"priority"`
+	Status       models.TicketStatus   `json:"status"`
+	Category     string                `json:"category"`
+	Tags         []string              `json:"tags"`
+	Creator      string                `json:"creator"`
+	Assignee     string                `json:"assignee"`
+	CreatedAt    time.Time             `json:"created_at"`
+}
+
 type organizationFixture struct {
 	Name string `json:"name"`
 }
@@ -35,15 +55,19 @@ type userFixture struct {
 	Organization string `json:"organization"`
 }
 
-// Load lee organizations.json y users.json de fsys y crea los datos. Rechaza
-// campos desconocidos y cualquier dato que no supere la validación normal de
-// los servicios. Las organizaciones se cargan antes que los usuarios.
-func Load(ctx context.Context, fsys fs.FS, orgs OrganizationCreator, users UserCreator) error {
+// Load lee organizations.json, users.json y tickets.json de fsys y crea los
+// datos. Rechaza campos desconocidos y cualquier dato que no supere la
+// validación normal de los servicios. Se cargan en ese orden porque cada
+// archivo hace referencia al anterior.
+func Load(ctx context.Context, fsys fs.FS, orgs OrganizationCreator, users UserCreator, tickets TicketImporter) error {
 	orgIDs, err := loadOrganizations(ctx, fsys, orgs)
 	if err != nil {
 		return fmt.Errorf("cargar fixtures: %w", err)
 	}
 	if err := loadUsers(ctx, fsys, users, orgIDs); err != nil {
+		return fmt.Errorf("cargar fixtures: %w", err)
+	}
+	if err := loadTickets(ctx, fsys, tickets, orgIDs); err != nil {
 		return fmt.Errorf("cargar fixtures: %w", err)
 	}
 	return nil
@@ -99,6 +123,29 @@ func loadUsers(ctx context.Context, fsys fs.FS, users UserCreator, orgIDs map[st
 		})
 		if err != nil {
 			return fmt.Errorf("%s, elemento %d (%q): %w", file, i, it.Email, err)
+		}
+	}
+	return nil
+}
+
+func loadTickets(ctx context.Context, fsys fs.FS, tickets TicketImporter, orgIDs map[string]int64) error {
+	const file = "tickets.json"
+	var items []ticketFixture
+	if err := decodeFile(fsys, file, &items); err != nil {
+		return err
+	}
+	for i, it := range items {
+		orgID, ok := orgIDs[it.Organization]
+		if !ok {
+			return fmt.Errorf("%s, elemento %d (%q): la organización %q no existe en organizations.json", file, i, it.Title, it.Organization)
+		}
+		_, err := tickets.ImportTicket(ctx, services.ImportTicketInput{
+			OrganizationID: orgID, Title: it.Title, Description: it.Description,
+			Priority: it.Priority, Status: it.Status, Category: it.Category, Tags: it.Tags,
+			CreatorEmail: it.Creator, AssigneeEmail: it.Assignee, CreatedAt: it.CreatedAt,
+		})
+		if err != nil {
+			return fmt.Errorf("%s, elemento %d (%q): %w", file, i, it.Title, err)
 		}
 	}
 	return nil
