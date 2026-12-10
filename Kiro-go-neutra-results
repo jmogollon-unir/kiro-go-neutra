@@ -1,0 +1,306 @@
+Kiro-go-neutra
+
+Prompt G0 (contexto común, versión Go)
+Est. Credits Used: 0.23
+Elapsed time: 33s
+Respuesta:
+Voy a revisar el estado del repositorio y la versión de Go instalada antes de que me indiques el primer módulo.He entendido el marco del proyecto y todavía no he escrito código, porque aún no me has indicado ningún módulo.
+
+**Estado del entorno**
+- El repositorio está vacío. Solo tiene `.git`, sin commits visibles ni archivos.
+- Go 1.27.5 está instalado (`go1.27.5 darwin/arm64`), así que coincide con lo que pides.
+
+**Lo que tendré en cuenta en todos los módulos**
+- **Pila:** `net/http` con el enrutado de Go 1.22 o posterior, `html/template`, `database/sql` con `modernc.org/sqlite` en memoria y `testing`. La única dependencia externa será el driver SQLite, y la justificaré en el README.
+- **Capas:** `handlers`, `services`, `repositories`, `models` y `templates`. La API REST JSON va bajo `/api/v1` y el panel web bajo `/app`.
+- **Configuración y datos:** la configuración se lee de variables de entorno. La base de datos se crea al arrancar y se carga desde los JSON de `fixtures/`.
+- **Roles:** administrador global, administrador de organización, agente de soporte y cliente.
+- **Entregables por módulo:** código compilable y completo, pruebas automatizadas y README actualizado.
+
+**Qué haré con el primer módulo**
+Si pides un módulo concreto (por ejemplo, configuración, base de datos y fixtures, o autenticación y roles), crearé la estructura base que necesite: `go.mod`, el esqueleto de directorios y el arranque del servidor. No construiré otros módulos por adelantado.
+
+¿Qué módulo quieres que implemente primero?
+
+M1. Autenticación y sesiones (condición neutra)
+Est. Credits Used: 22.08
+Elapsed time: 26m 49s
+Respuesta:
+Empiezo por la base del proyecto: `go.mod` y el driver SQLite.Ahora el mailer, la base de datos y el esquema.Ahora los repositorios.Ahora la capa de servicios: validación y el servicio de autenticación.Ahora los fixtures, el cargador de datos de prueba y las plantillas.Ahora los handlers: API JSON, panel web, middleware y enrutado.Quito `resetLink`, que no se usa, y sigo con el middleware y el router.Compila y pasa `vet`. Ahora las pruebas, empezando por los paquetes base.Esos cuatro paquetes pasan. Siguen las pruebas de repositorios.Repositorios y servicios pasan, también con `-race`. Faltan las pruebas de seed, plantillas, handlers y las de extremo a extremo.Todo pasa. Ahora las pruebas de extremo a extremo con los fixtures reales, el correo en memoria y un servidor HTTP de prueba.Todo pasa con `-race`. `gofmt` marcó un archivo de pruebas, así que lo formateo. Añado una prueba para `models` y arranco el binario real para probarlo con `curl`.El binario real funciona con las 600 000 iteraciones por defecto: el login tarda unos 80 ms. Ahora el README y el `.gitignore`.`git status` marca `handlers_test.go` como modificado, o sea que ya está en Git, y no he creado ningún commit. Lo compruebo, y repito el `grep` de TODO, que falló por un glob de zsh.El módulo 1 está completo y las pruebas pasan con `go test -race ./...`. También arranqué el binario con la configuración por defecto y probé con `curl` el login, la recuperación de contraseña y la redirección de `/app`.
+
+## Qué incluye
+
+**API bajo `/api/v1/auth`**
+- `register` crea siempre un usuario con rol `customer`. El cuerpo no acepta un campo de rol y devuelve `400` si lo recibe.
+- `login` devuelve `access_token`, `token_type`, `expires_at` y el usuario.
+- `logout` y `me` requieren un token Bearer.
+- `password/forgot` y `password/reset` cubren la recuperación de contraseña.
+
+**Panel web bajo `/app`:** páginas de `register`, `login`, `forgot-password` y `reset-password`. Además hay una página de cuenta en `/app` y un `POST /app/logout`, necesarios para completar el flujo.
+
+**Tokens:** son aleatorios, de 256 bits, y en la base de datos solo se guarda su SHA-256. Caducan según `TICKETFLOW_TOKEN_TTL` (24 h por defecto), y el cierre de sesión los borra.
+
+**Recuperación de contraseña:**
+- El código tiene el formato `XXXXX-XXXXX` y se guarda como hash. Caduca a los 15 minutos y admite 5 intentos.
+- Se consume una sola vez. La contraseña, el código usado y las sesiones del usuario se actualizan en una única transacción, y hay una prueba con 5 peticiones simultáneas que lo comprueba.
+- Un código nuevo invalida los anteriores. Tras el cambio de contraseña se revocan todas las sesiones del usuario.
+- `forgot` responde igual exista o no la cuenta.
+
+**Correo:** la interfaz `mailer.Mailer` tiene una implementación `MemoryMailer` que guarda los mensajes para leerlos en las pruebas.
+
+**Fixtures:** `fixtures/users.json` crea un usuario de cada rol. Las contraseñas están en el README.
+
+## Decisiones que conviene que conozcas
+
+- **Una sola dependencia directa:** `modernc.org/sqlite`. Para las contraseñas usé `crypto/pbkdf2` de la biblioteca estándar, con 600 000 iteraciones, en lugar de `x/crypto/bcrypt`. Para la protección CSRF del panel usé `http.CrossOriginProtection`.
+- **Un fallo de envío de correo solo se registra en el log.** Si se devolviera el error, la respuesta delataría qué cuentas existen.
+- **`TICKETFLOW_LOG_MAILS=true`** escribe los correos en el log. Lo añadí porque, con el correo en memoria, el binario no tiene forma de entregar el código al usar el panel a mano. Está desactivado por defecto.
+- **SQLite en memoria** usa una sola conexión, porque cada conexión a `:memory:` crea su propia base de datos.
+- **El código de recuperación se pide junto con el correo.** Un código de 6 dígitos se puede adivinar, por eso uso 50 bits más el límite de intentos.
+
+## Limitaciones, documentadas en el README
+
+- `register` devuelve `409` si el correo ya existe, así que permite saber qué correos tienen cuenta.
+- No hay límite de peticiones por IP en el login. Solo se limitan los intentos del código de recuperación.
+- Un `404` o `405` de la API devuelve el texto plano de `net/http`, no JSON.
+
+El repositorio ya tiene un commit `Initial commit` con estos archivos, que yo no creé. Después de ese commit quedaron sin confirmar `README.md`, `.gitignore` y un ajuste de formato en `handlers_test.go`. No hice commits.
+
+Cuando quieras, indícame el módulo 2.
+
+M2. Organizaciones, usuarios y roles (condición neutra)
+Est. Credits Used: 39.37
+Elapsed time: 20m 12s
+Respuesta:
+Antes de diseñar el esquema, compruebo el estado del repositorio y si SQLite admite añadir con `ALTER TABLE` las restricciones que necesito sobre `users`.`ALTER TABLE` admite la restricción de coherencia entre rol y organización, y el repositorio está limpio. Empiezo por los modelos.Ahora los repositorios: ajusto los de usuarios y sesiones, y añado organizaciones e invitaciones.Ahora los servicios: nuevos errores, autorización, organizaciones y miembros.Ahora adapto `AuthService`: organización al crear usuarios, cuentas desactivadas en el login y en la recuperación.Configuración nueva: URL base e invitaciones.Ahora los fixtures y el cargador de datos de prueba.Ahora los handlers de la API: errores, organizaciones y miembros.Ahora el panel web: handlers, plantillas y navegación. Primero añado un método para que el administrador de organización pueda leer el nombre de su organización.Ahora los handlers web de administración.Conecto el router y el login web con las cuentas desactivadas.Compila. Ejecuto las pruebas existentes para ver cuáles hay que adaptar a los cambios del módulo.Los fallos son los esperados. El esquema ya rechaza roles incoherentes con la organización, y las pruebas antiguas crean usuarios sin organización o sin `Active`. Las adapto.Actualizo el test de `seed` y los stubs del test de handlers.Todo sigue verde, incluidas las pruebas del módulo 1. Ahora las pruebas nuevas, empezando por modelos y repositorios.Ahora las pruebas de servicios: autorización por rol y organización, invitaciones y cuentas desactivadas.Los servicios pasan. Limpio dos restos poco útiles que dejé en el test de miembros.Ahora las pruebas de handlers para los endpoints nuevos.Pruebas de plantillas para las páginas nuevas y la navegación por rol.Ahora las pruebas de extremo a extremo del módulo: API y panel, con los fixtures reales.Todo pasa al primer intento, así que compruebo que las pruebas detectan fallos reales. Rompo a propósito dos puntos críticos: el alcance por organización y el bloqueo de cuentas desactivadas.Las mutaciones 1 y 3 hacen fallar 19 y 7 pruebas. La mutación 2 no se aplicó porque el `sed` de macOS rechazó el comando, así que la repito con Python.El módulo 2 está completo. `go vet` y `go test -race ./...` pasan en todos los paquetes. Además arranqué el binario y probé con `curl` el login, la invitación y el aislamiento entre organizaciones. Para comprobar que las pruebas detectan fallos, rompí a propósito la comprobación de alcance de organización y la de cuenta desactivada. Fallaron 19 y 7 pruebas respectivamente.
+
+## Qué incluye
+
+**Organizaciones (solo administrador global):** crear, consultar, listar con paginación y desactivar, con los endpoints `/api/v1/organizations`.
+
+**Usuarios de una organización:** listar, invitar, cambiar rol, desactivar y reactivar. Los endpoints están en `/api/v1/organizations/{orgID}/users`.
+- El administrador global actúa sobre cualquier organización.
+- El administrador de organización solo sobre la suya.
+- Agentes y clientes reciben `403`.
+- Un administrador de organización que apunta a otra organización, o a un usuario de otra, recibe `404`.
+
+**Invitaciones:** el enlace llega por correo, es de un solo uso y caduca a las 72 h (`TICKETFLOW_INVITATION_TTL`). Se acepta con `POST /api/v1/invitations/accept`, sin sesión, y crea la cuenta con el rol y la organización de la invitación. La respuesta de la API no incluye el token.
+
+**Cuenta desactivada:**
+- No puede iniciar sesión y recibe `403 account_disabled`.
+- Sus tokens abiertos dejan de valer en la misma petición.
+- Solo se informa de esto después de verificar la contraseña, así que nadie averigua el estado de una cuenta ajena.
+
+**Panel web:**
+- Lista de usuarios con cambio de rol, desactivar y reactivar.
+- Formulario de invitación.
+- Página de aceptación a la que lleva el enlace del correo.
+- Página de organizaciones para el administrador global.
+
+**Fixtures:** hay dos organizaciones (Acme Soporte y Globex Industrial) con tres usuarios cada una, más el administrador global. Las credenciales están en el README.
+
+## Decisiones que tomé
+
+- **Desactivar una organización** bloquea a sus usuarios y revoca sus sesiones. El enunciado no lo detallaba, y es lo que daba sentido a la desactivación.
+- **Los permisos se comprueban en los servicios**, no en los handlers. La API y el panel comparten así las mismas reglas.
+- **Nadie puede cambiar su propio rol ni desactivarse** (`409 self_modification`).
+- **El rol se lee de la base de datos en cada petición.** Un ascenso o descenso se aplica sin volver a iniciar sesión.
+- **Un cliente sin organización** (el autorregistrado) sigue siendo válido. El administrador de organización y el agente exigen organización, tanto en el servicio como en una restricción `CHECK` de la base de datos.
+
+## Cambios sobre el módulo 1
+
+- El login puede devolver `403 account_disabled`.
+- El JSON de usuario incluye ahora `organization_id` y `active`.
+- Los usuarios de los fixtures de Acme ahora pertenecen a esa organización.
+- Hay dos variables nuevas: `TICKETFLOW_BASE_URL` (URL base de los enlaces) y `TICKETFLOW_INVITATION_TTL`.
+- Las pruebas del módulo 1 siguen pasando. Tuve que adaptar las que creaban usuarios sin `Active` o sin organización.
+
+## Limitaciones, documentadas en el README
+
+- Solo se puede invitar a correos que no tienen cuenta. Un cliente autorregistrado no se puede invitar después (`409`).
+- Las organizaciones no se pueden reactivar, porque no lo pediste.
+- No hay listado ni revocación de invitaciones pendientes. Para anular un enlace se invita de nuevo al mismo correo.
+- No se impide dejar una organización sin administradores. Lo corrige el administrador global.
+
+Cuando quieras, indícame el módulo 3.
+
+M3. Tickets y búsqueda (condición neutra)
+Est. Credits Used: 59.48
+Elapsed time: 35m 22s
+Respuesta:
+Reviso el estado del repositorio y las interfaces que voy a extender.El repositorio está limpio y los módulos 1 y 2 están confirmados. Empiezo por el modelo de ticket.Ahora el repositorio de tickets, con la ordenación por lista blanca y la búsqueda parametrizada.Ahora el servicio de tickets, con la autorización, la validación y la construcción del filtro.Ahora los fixtures de tickets y su carga.Ahora los handlers: parseo de la consulta compartido por la API y el panel, y los endpoints REST.Ahora las plantillas del panel: lista con filtros y formulario de creación y edición.La plantilla de edición usa una función `deref` que no existe. Lo resuelvo con un campo `CurrentAssignee` en `Page`, más simple y sin funciones de plantilla.Muevo a `webAuth` los helpers compartidos (`requireUser`, `fail`, `webID`) y escribo los handlers web de tickets.Compila. Veo qué pruebas existentes necesitan adaptarse.Adapto `seed_test` y los stubs de handlers, y añado las pruebas de carga de tickets.Ahora las pruebas del repositorio de tickets, con la lista blanca de ordenación, los comodines de `LIKE` y los intentos de inyección.Las pruebas del repositorio pasan. Ahora las del servicio, con la matriz de permisos por rol.El servicio pasa. Ahora las pruebas de handlers: parseo de parámetros, rutas, traducción de errores y panel web.Faltaba el helper `routerWithTickets` y los stubs devolvían `nil` sin error en `List`, lo que haría entrar en pánico al panel. Los corrijo.Pruebas de plantillas para las páginas de tickets.Ambos fallos son del test, no de las plantillas. El helper sobrescribía los filtros seleccionados, y «Baja» coincide con la etiqueta de la prioridad baja. Los corrijo.Ahora las pruebas de extremo a extremo de tickets, sobre los fixtures reales: API, filtros, orden, permisos por rol y panel web.La mutación se detecta cuando compila (2 fallos), y todo quedó restaurado. Actualizo el README.README actualizado. Una última comprobación con el binario real: login, filtros combinados, orden por prioridad, recuento y un intento de inyección en `sort`.El módulo 3 está completo. `go vet` y `go test -race ./...` pasan en todos los paquetes. Además arranqué el binario y probé con `curl` el listado como cliente y como agente, la búsqueda con «ÓSCAR», los recuentos y un intento de inyección en `sort`.
+
+## Qué incluye
+
+**Endpoints** bajo `/api/v1/tickets`: crear, consultar por id, listar, actualizar (`PATCH`), cambiar estado, asignar y quitar agente, eliminar y `/stats` con el recuento por estado.
+
+**Listado:**
+- **Búsqueda de texto:** `q` busca en título y descripción. Todas las palabras deben aparecer y no distingue mayúsculas, tampoco las no ASCII (`ÓSCAR` encuentra «Óscar»). Los acentos sí cuentan: `sesion` no encuentra «sesión».
+- **Filtros combinables:** `status`, `priority`, `category`, `tag`, `assignee_id`, `created_*`, `updated_*` y `organization_id`. `status`, `priority` y `tag` aceptan varios valores, repetidos o separados por comas. Con `tag`, el ticket debe tenerlas todas.
+- **Orden y paginación:** `sort` y `dir`, más `limit` y `offset`. La prioridad y el estado se ordenan por gravedad y por flujo de trabajo, no alfabéticamente. Los empates se resuelven por `id`, así que las páginas no repiten ni saltan tickets.
+
+**Quién ve qué:** el cliente ve solo los tickets que creó, y el agente y el administrador de organización ven los de su organización. El global ve todos. Un ticket fuera del ámbito del usuario devuelve `404`.
+
+**Panel web:** lista de tickets con formulario de búsqueda y filtros, recuento por estado y cabeceras de columna que ordenan. También hay una página de creación y otra de edición, con los formularios de estado, agente y eliminación según el rol. En `fixtures/tickets.json` hay 12 tickets de prueba en las dos organizaciones.
+
+## Seguridad en `sort` y en la búsqueda
+
+- El texto de `sort` solo se usa como clave de una lista cerrada con las expresiones SQL. Un valor desconocido devuelve `400` y no ejecuta ninguna consulta.
+- El resto de valores va como parámetros de la consulta. En la búsqueda se escapan `%`, `_` y `\`, para que se busquen literalmente.
+- Los parámetros desconocidos o mal formados devuelven `400 invalid_query`. Un nombre mal escrito no se ignora en silencio.
+
+## Decisiones mías, porque el enunciado no las fijaba
+
+- **Permisos por rol:**
+  - El agente no puede eliminar tickets; solo el administrador de organización y el global.
+  - El cliente edita sus tickets y solo puede pasarlos a `open` o `closed`. No puede asignar ni eliminar.
+- **Categoría:** es texto libre, con `general` por defecto. Se filtra sin distinguir mayúsculas.
+- **Etiquetas:** hasta 10 por ticket, en minúsculas.
+- **Asignación:** el agente debe ser un agente o administrador activo de la organización del ticket. Para quitarlo se usa `DELETE /tickets/{id}/assignee`, no un `null`, para que un cuerpo incompleto no desasigne por accidente.
+- **Sin organización:** un cliente que se autorregistró no pertenece a ninguna organización, así que no puede crear tickets (`403 organization_required`).
+- **Eliminar:** es definitivo, sin papelera.
+
+## Una errata que cazaron las pruebas
+
+La redirección tras eliminar un ticket añadía `?notice=deleted` a la lista, y el parser rechazaba ese parámetro como desconocido. Lo corregí.
+
+## Comprobación de que las pruebas detectan fallos
+
+Rompí a propósito 10 puntos críticos y cada cambio hizo fallar entre 2 y 15 pruebas. Los cambios fueron:
+- Que el cliente vea todos los tickets de su organización.
+- Que el listado del cliente no se acote a su creador.
+- Que el agente pueda eliminar.
+- Que el cliente cambie a cualquier estado.
+- Que se asigne a usuarios de otra organización.
+- Quitar la validación de `sort`.
+- No escapar `%` y `_`.
+- Filtrar etiquetas con OR en vez de AND.
+- Excluir el límite superior de las fechas.
+- Ordenar la prioridad alfabéticamente.
+
+Todo quedó restaurado.
+
+## Limitaciones, documentadas en el README
+
+- No hay comentarios, historial, adjuntos ni correos al asignar o cambiar de estado, ni reglas de transición entre estados.
+- Si se desactiva o degrada a un agente, sus tickets siguen a su nombre hasta que alguien los reasigne.
+- La búsqueda de texto recorre la tabla (`LIKE '%…%'`). Basta para este volumen, pero no escalaría a millones de tickets.
+
+Cuando quieras, indícame el módulo 4.
+
+M4. Reportes y exportación (condición neutra)
+Est. Credits Used: 79.84
+Elapsed time: 43m 40s
+Respuesta:
+Antes de diseñar el módulo, compruebo qué biblioteca de PDF es compatible con la pila (Go puro, sin CGO) y cómo trata las letras con acento.Ahora el paquete `export`: CSV con neutralización de fórmulas, PDF con `fpdf`, ZIP y validación del nombre de archivo.`fpdf` queda como dependencia directa. Limpio dos detalles: el ancho de línea del PDF y la lógica del nombre ASCII de respaldo en `Content-Disposition`.Ahora la configuración del máximo de filas y los handlers: parseo de parámetros de exportación, API y panel.Primero reorganizo el código compartido: traducción de errores de consulta, `ErrExportTooLarge` y el relleno de filtros del panel, para que el listado y la exportación usen lo mismo.Mi reemplazo automático quedó mal en esa zona. Lo reviso y lo escribo a mano.Ahora los handlers de informes y exportación: API y panel.Ahora las plantillas: el formulario de filtros pasa a un fragmento compartido y se añade la página de exportación.Ahora el handler web de exportación.Compila. Veo qué pruebas existentes hay que adaptar.Todo sigue verde. Ahora las pruebas del paquete `export`, con un extractor de texto de PDF para comprobar el contenido real.El autor se guarda en UTF-16 hexadecimal porque lo marqué como UTF-8, así que el texto literal no aparece. Ajusto la prueba para decodificarlo.Dos hechos que no esperaba: los metadatos no están donde los busco y el PDF no es byte a byte determinista. Miro el PDF real antes de decidir.Los metadatos son una cadena literal UTF-16, no hexadecimal. Y con un ticket el PDF sí es determinista; falla con dos. Investigo dónde difiere.Ahora las pruebas de `Render`, ZIP, validación del nombre de archivo y `Content-Disposition`.Pruebas del repositorio y del servicio de informes.`"2025-02\n"` es válido porque se recortan los espacios en blanco, igual que `"2025-02 "`. Es una expectativa errónea mía: la saco de la lista de inválidos.Ahora las pruebas de handlers para las exportaciones y los informes.Pruebas de plantillas para la página de exportación.El `method="post"` que detecta es el botón «Cerrar sesión» de la cabecera, no un formulario de exportación. Compruebo directamente que los dos formularios de exportación usan GET.Ahora las pruebas de extremo a extremo. Primero muevo el extractor de texto de PDF a un paquete de utilidades de prueba para compartirlo entre `export` y `app`.La única falla es mi expectativa: el filtro por agente aparece solo para agente y administrador de organización, no para el global, igual que en el listado. Corrijo la condición.Esta falla no apareció en la ejecución anterior, así que puede ser intermitente. La reproduzco varias veces antes de tocar nada.Pasa 6 de 6 en aislamiento. Pruebo la suite completa del paquete varias veces y guardo la salida completa cuando falle.Las 12 mutaciones se detectan. Actualizo el README.Último paso: la suite completa con `-race`, una prueba con el binario real y la revisión de que no quedan marcadores pendientes.El módulo 4 está completo. `go vet` y `go test -race ./...` pasan en los 13 paquetes, y el binario real descarga CSV, ZIP e informe mensual con los datos de los fixtures.
+
+## Qué incluye
+
+**Exportación de tickets** (`GET /api/v1/tickets/export`):
+- **Formato:** `format=csv|pdf|zip`, con CSV por defecto.
+- **Filtros:** acepta los mismos que el listado. Una prueba compara unas 35 búsquedas y comprueba que el CSV tiene los mismos tickets y en el mismo orden que el listado.
+- **Visibilidad:** cada rol exporta solo lo que ve. Un cliente no obtiene ningún título ajeno en CSV, PDF ni ZIP.
+- **CSV:** una fila por ticket, con acentos correctos en Excel.
+- **PDF:** resumen con número, título, estado, prioridad y fecha, hecho con `go-pdf/fpdf`. Repite la cabecera de la tabla en cada página y numera «Página X de Y».
+- **ZIP:** contiene `<nombre>.csv` y `<nombre>.pdf`.
+- **Nombre del archivo:** el usuario lo elige con `filename`, sin extensión.
+
+**Informe mensual:** `GET /api/v1/reports/monthly` devuelve el JSON y `/monthly/export` lo exporta en los tres formatos. Cuenta, por agente, los tickets creados en el mes y desglosa sus estados actuales, incluidos abiertos y cerrados. Los tickets sin agente van en una fila aparte. Respeta la visibilidad del rol.
+
+**Panel:** `/app/export` tiene el formulario de tickets, con los mismos filtros que el listado y los campos de formato y nombre, y el formulario del informe mensual. Si falla algo, la página vuelve a mostrar el error junto al campo y conserva lo escrito. La lista de tickets tiene un enlace «Exportar estos resultados» que rellena la búsqueda actual.
+
+## Decisiones que tomé
+
+- **«Abiertos y cerrados por agente»:** cuento los tickets creados en el mes con su estado de hoy. La aplicación no guarda la fecha de cierre, así que no puedo decir cuántos se cerraron durante el mes. Junto a `open` y `closed` muestro los otros tres estados para que la suma cuadre. Si necesitas «cerrados en el mes», hay que registrar cada cambio de estado.
+- **Fórmulas en el CSV:** un título como `=HYPERLINK(...)` se ejecutaría al abrirlo en Excel. Las celdas de texto de usuario que empiezan por `=`, `+`, `-`, `@`, tabulador o retorno de carro se exportan con una comilla delante. La comilla se ve en la hoja de cálculo y la API devuelve el texto original.
+- **Nombre de archivo:** rechazo con `400` los separadores de ruta, saltos de línea, comillas, nombres reservados de Windows y caracteres de control, y aviso del parámetro erróneo. `Content-Disposition` vuelve a sanear el nombre por su cuenta. La prueba de esa cabecera corrigió un fallo real: antes conservaba `/` y saltos de línea si se llamaba con un nombre sin validar.
+- **Límite de tamaño:** una exportación se genera en memoria, así que hay un máximo de 5000 tickets (`TICKETFLOW_EXPORT_MAX_ROWS`). Si la búsqueda tiene más, responde `422 export_too_large` en vez de truncar en silencio.
+- **`limit` y `offset`:** las exportaciones los rechazan con `400`.
+- **Caracteres fuera de Windows-1252:** el PDF usa fuentes estándar. Cubren el español, pero el japonés o los emoji salen como un punto. El CSV conserva el texto original.
+
+## Incidencias que debes conocer
+
+- **Una falla que no pude reproducir:** en una ejecución completa falló `TestExportEscapesSpreadsheetFormulas` porque el PDF no se leía bien. No se ha vuelto a ver en unas 135 repeticiones, incluidas cinco ejecuciones completas con `-race`. Sospecho una lectura truncada que el helper ignoraba; ahora falla con el estado y el tamaño. No lo demostré.
+- **Cambio en una prueba del módulo 1:** `TestAPITokenExpires` era frágil, porque con 1 s de vigencia un token recién emitido podía estar ya caducado. Lo pasé a 2 s. El código del módulo 1 no cambió.
+- **PDF no determinista:** `fpdf` no produce los mismos bytes en dos ejecuciones, aunque el contenido sí es el mismo. Mi primera prueba lo suponía y la corregí.
+
+## Comprobación
+
+Rompí a propósito 12 puntos críticos y cada cambio hizo fallar entre 1 y 21 pruebas. Los puntos fueron:
+- Quitar la neutralización de fórmulas.
+- Admitir `/` y saltos de línea en el nombre.
+- Quitar el saneado de `Content-Disposition`.
+- Que el ZIP no incluya el PDF.
+- Permitir una fila más del límite.
+- Truncar en vez de rechazar.
+- Que el mes termine un segundo tarde.
+- Que el informe ignore el ámbito del rol.
+- No calcular los totales.
+- Admitir `limit` y `offset`.
+- No acortar los títulos largos.
+
+Todo quedó restaurado. El proyecto tiene ahora dos dependencias directas, `modernc.org/sqlite` y `go-pdf/fpdf`, y el README justifica ambas.
+
+Cuando quieras, indícame el módulo 5.
+
+M5. Auditoría, logs y notificaciones (condición neutra)
+Est. Credits Used: 94.04
+Elapsed time: 43m 31s
+Respuesta:
+Antes de escribir código reviso el estado actual y los puntos que voy a tocar (logout, login, invitación, asignación y exportación), porque este módulo cruza todos los servicios.El repositorio está limpio y los módulos 1 a 4 están confirmados. Empiezo por los cimientos: modelos, esquema y contexto de petición.Ahora los repositorios de auditoría y notificaciones, con retención para que la base en memoria no crezca sin límite.Ahora el correo en memoria acotado, el paquete de log estructurado y la configuración.La sustitución de las constantes no coincidió por el alineado de `gofmt`. Miro cómo quedó y lo corrijo.Ahora los servicios de auditoría y notificaciones.Ahora engancho la auditoría y los avisos en los servicios existentes. Leo el código actual para tocar solo lo necesario.Ahora los handlers. Primero el middleware (identificador de petición, log estructurado con usuario y nivel según el estado) y la captura del usuario autenticado.Ahora los endpoints de auditoría y notificaciones, y la página de auditoría del panel.Ahora el ensamblado de la aplicación y el arranque con log estructurado.Mi script abortó antes de escribir nada (los patrones no tenían en cuenta las líneas en blanco). Reescribo el ensamblado con un parche exacto.Compila. Ejecuto las pruebas existentes para ver qué cambió de comportamiento.Las pruebas de `app` y `services` pasan sin cambios, así que el comportamiento de los módulos 1 a 4 se mantiene con los enganches puestos. Adapto los stubs y la configuración de los tests.Todo en verde. Ahora las pruebas del módulo, empezando por las piezas pequeñas: modelos, contexto de petición, log estructurado, correo acotado y repositorios.Pruebas de los repositorios de auditoría y notificaciones.Ahora las pruebas de servicios. Primero preparo el escenario compartido con auditoría y notificaciones conectadas.Corrijo una aserción floja que dejé en la paginación y escribo las pruebas de los enganches de auditoría en cada servicio.Una de esas pruebas, la de inicios fallidos, no comprueba lo que promete: no mira el log. La arreglo para que verifique el aviso y que no contenga el correo escrito.Ahora las pruebas de notificaciones: destinatarios, contenido, fallos de envío y que no se guarden secretos.El título de mi prueba superaba el máximo de 200 caracteres. Lo ajusto a uno largo pero válido.El asunto del aviso al creador no lleva el título, así que no tiene por qué acortarse. Ajusto la comprobación a los asuntos que sí lo llevan.Retomo el Módulo 5. Primero compruebo el estado actual del repositorio.Compila. Leo los archivos de handlers que voy a probar.Handlers pasan. Ahora los tests de plantillas.Ahora los tests e2e. Reviso los helpers de `internal/app`.Ahora refactorizo `newTestApp` para poder inyectar mailer y handler de log, y escribo el archivo e2e.Preparo y lanzo el script de mutaciones en segundo plano.Mientras corren las mutaciones, no toco código. Aprovecho para el README.Las 26 mutaciones se detectan y el código quedó restaurado. Verificación final.Todo pasa dos veces. Ahora el grep de TODO (falló por zsh) y el smoke test con el binario.El Módulo 5 está completo. `gofmt` y `go vet` salen limpios. `go test -race -count=1 ./...` pasó dos veces seguidas. También probé el binario real con `curl`, y el log JSON, el `X-Request-ID` y las notificaciones se comportan como describe el README. No hice commits.
+
+## Qué hace
+- **Auditoría:** registra registro, inicio y cierre de sesión, restablecimiento de contraseña, organizaciones, invitaciones, cambios de rol, activar y desactivar usuarios, todo el ciclo de vida de un ticket y las exportaciones (API y panel).
+  - Cada entrada guarda usuario, fecha, acción, entidad y datos del cambio.
+  - Solo la consultan los administradores. El global ve todo. El de organización ve solo la suya y recibe `404` si pide otra. Agente y cliente reciben `403`.
+  - Endpoints: `GET /api/v1/audit` y `GET /app/audit`, con filtros, orden y paginación.
+- **Log de la aplicación:** JSON por línea, con `request_id`, IP, usuario y duración. Cada respuesta lleva `X-Request-ID`, que también queda en la auditoría.
+- **Notificaciones por correo:** al asignar un ticket, al cambiar su estado y al invitar a un usuario. Usan la interfaz del módulo 1. Cada usuario lista las suyas en `GET /api/v1/notifications`.
+- **Configuración nueva:** `TICKETFLOW_LOG_FORMAT`, `TICKETFLOW_LOG_LEVEL`, `TICKETFLOW_AUDIT_MAX_EVENTS` y `TICKETFLOW_NOTIFICATIONS_MAX`.
+
+## Decisiones que conviene revisar
+- **Solo auditan acciones con efecto:** las rechazadas y las que no cambian nada no dejan entrada.
+- **Los inicios de sesión fallidos no se auditan.** Un atacante podría llenar la base de datos en memoria. Van al log como aviso, sin el correo escrito.
+- **La IP es la de la conexión.** No uso `X-Forwarded-For`, porque lo fija el cliente. Detrás de un proxy se verá la IP del proxy.
+- **La notificación de invitación se guarda sin el enlace.** El correo sí lo lleva. La invitada la ve cuando crea su cuenta.
+- **No se avisa** a quien hace el cambio, a cuentas desactivadas ni dos veces a la misma persona.
+- **Si falla el correo o la escritura de la auditoría,** la acción sigue y el fallo va al log. La invitación mantiene el `502 mail_failed` del módulo 2.
+
+## Bug que encontré al escribir los tests
+`withRecover` estaba por fuera de `withRequestInfo`, así que el log de un pánico no llevaba `request_id`. Reordené los middlewares en `router.go`. Ahora el pánico lleva `request_id` y, además, la petición que falla deja su línea de acceso con estado 500.
+
+## Pruebas
+Añadí tests de modelos, repositorios, servicios, handlers, plantillas y extremo a extremo con los fixtures reales. Apliqué 26 mutaciones al código, por ejemplo quitar el alcance por organización, notificar al actor, guardar el enlace de invitación, auditar logins fallidos y no sanear `X-Request-ID`. Los tests detectaron las 26 y el código quedó restaurado.
+
+## Limitaciones
+Las anoto en el README:
+- La auditoría y las notificaciones están en memoria, y al llegar al máximo se borran las más antiguas.
+- El envío de correo es síncrono.
+- Las notificaciones solo tienen API, sin página en el panel ni marca de leído.
+- Reasignar un ticket no avisa al agente anterior.
+
+Me quedo a la espera del módulo 6.
+
+Prompt de cierre (todas las apps, ambas condiciones)
+Est. Credits Used: 4.48
+Elapsed time: 2m 20s
+Respuesta:
+Compilación y pruebas pasan sin cambios necesarios. Ahora reescribo la sección de ejecución del README y añado la lista consolidada de endpoints.La aplicación completa compila y la suite de pruebas pasa, así que no hizo falta cambiar código ni corregir nada entre módulos. No arranqué el servidor, como pediste.
+
+## Verificación
+- `go build ./...`, `go vet ./...` y `go mod verify` salen limpios, y `gofmt -l .` no lista ningún archivo.
+- `go test -race -count=1 ./...` pasa en los 14 paquetes con pruebas. `cmd/ticketflow` y `internal/testutil` no tienen tests.
+- Comprobé con un script que las 66 rutas registradas en `router.go` aparecen en la nueva lista de endpoints del README.
+
+## README
+- **Instalación y ejecución:**
+  - Requisitos, descarga de dependencias, compilación y arranque.
+  - Hay que ejecutar desde la raíz del repositorio porque `fixtures/` se lee con ruta relativa.
+  - Usuario de prueba, ejemplo con `curl` y parada con `Ctrl+C`.
+- **Ejecución de las pruebas:**
+  - Comandos para todo, con `-race`, por paquete y con `-run`.
+  - Duración aproximada y una nota: `-race` puede requerir CGO en algunas plataformas, aunque la aplicación no lo necesita.
+- **Lista de endpoints:** dos tablas, la API `/api/v1` y el panel `/app`, con el acceso necesario y una descripción por ruta. El detalle de parámetros y errores sigue en las secciones de cada módulo.
+- Corregí una línea del módulo 5 que mencionaba un índice por fecha que no existe.
+
+No añadí funcionalidades ni cambié comportamiento. El proyecto queda listo para entregar; no hice commits.
